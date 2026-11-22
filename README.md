@@ -1,5 +1,18 @@
 # Support Agent
 
+[![CI](https://github.com/Duke-silvador/support-agent/actions/workflows/ci.yml/badge.svg)](https://github.com/Duke-silvador/support-agent/actions/workflows/ci.yml)
+
+## What this demonstrates
+
+* Retrieval-grounded answers with citations verified against retrieved chunks — `src/support_agent/agents/verifier.py`, `tests/test_verifier.py`.
+* Untrusted documents fenced with a per-request nonce and scanned without rewriting text — `src/support_agent/agents/prompts.py`, `src/support_agent/core/security.py`.
+* Least-privilege tooling: two tools, bounded iterations and strict progression — `src/support_agent/agents/tools.py`, `src/support_agent/agents/loop.py`.
+* Human-in-the-loop escalation backed by a transactional outbox and idempotent retries — `src/support_agent/api/routes/approvals.py`, `src/support_agent/agents/outbox.py`.
+* Per-user isolation in SQL plus a viewer-scoped answer cache — `src/support_agent/rag/retriever.py`, `src/support_agent/core/cache.py`.
+* OIDC identity, fail-closed rate limiting and traced LLM/tool calls — `src/support_agent/core/identity.py`, `src/support_agent/core/ratelimit.py`, `src/support_agent/core/telemetry.py`.
+
+Documentation: [Architecture](docs/ARCHITECTURE.md) · [Threat model](docs/THREAT_MODEL.md) · [Security policy](SECURITY.md) · [Evals](docs/EVALS.md) · [Full security review](docs/SECURITY_REVIEW.md).
+
 > ## ⚠️ Demo/testing only — not production-ready
 >
 > This repository is a reference implementation used for evaluation. It ships
@@ -301,6 +314,12 @@ chat.request                 user hash, conversation, question size, refused,
 
 Prompts and document bodies are **not** exported as attributes. Every `/chat` response
 contains its `trace_id` so support can jump straight to the trace.
+
+## Screenshots
+
+[`docs/images/`](docs/images/) is a placeholder directory for future captures (for
+example a Jaeger trace and the OpenAPI docs). No screenshots are committed yet;
+add real captures there before embedding them in this README.
 
 ## Tests and evals
 
