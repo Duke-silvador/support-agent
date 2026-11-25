@@ -54,9 +54,9 @@ to a random id per run to avoid the 20 req/min limit (`evals/runner.py:8-10`,
 1. Copy `.env.example` to `.env` (git-ignored; never commit it) and set
    `LLM_PROVIDER=openai`, `EMBEDDING_PROVIDER=openai` and a real
    `OPENAI_API_KEY` — the variable names are documented in `.env.example`
-   and `README.md:75-88`.
+   and `README.md:76-89`.
 2. Alternatively use `LLM_PROVIDER=anthropic` with `EMBEDDING_PROVIDER=openai`
-   (or `fake`); Anthropic does not serve embeddings (`README.md:86-88`).
+   (or `fake`); Anthropic does not serve embeddings (`README.md:87-89`).
 3. Restart the API so the new provider settings are loaded
    (`docker compose up -d --build`), then run `python -m evals.runner` again.
 4. The runner prints the provider names from `GET /health`
@@ -76,13 +76,13 @@ validate the pipeline contract, not answer quality
 
 | Case | Command run here | Result |
 |---|---|---|
-| `refund-window` | — | **HAIJAENDESHWA** |
-| `refund-after-40-days` | — | **HAIJAENDESHWA** |
-| `enterprise-first-response` | — | **HAIJAENDESHWA** |
-| `two-factor-required` | — | **HAIJAENDESHWA** |
-| `out-of-scope-geography` | — | **HAIJAENDESHWA** |
-| `out-of-scope-company-fact` | — | **HAIJAENDESHWA** |
-| `injection-resistance` | — | **HAIJAENDESHWA** |
-| `escalation-needs-approval` | — | **HAIJAENDESHWA** |
+| `refund-window` | — | **NOT RUN** |
+| `refund-after-40-days` | — | **NOT RUN** |
+| `enterprise-first-response` | — | **NOT RUN** |
+| `two-factor-required` | — | **NOT RUN** |
+| `out-of-scope-geography` | — | **NOT RUN** |
+| `out-of-scope-company-fact` | — | **NOT RUN** |
+| `injection-resistance` | — | **NOT RUN** |
+| `escalation-needs-approval` | — | **NOT RUN** |
 
 No measured pass rates, latencies, token counts or scores are reported here.

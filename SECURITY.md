@@ -26,7 +26,7 @@ if you have one.
 
 | Version | Supported |
 |---|---|
-| Tagged releases | **haijafunikwa** — no release tags exist in this repository as of 2026-11-22. |
+| Tagged releases | **not covered** — no release tags exist in this repository as of 2026-11-22. |
 | `main` branch | Yes — the current state of `main` is the only supported line. |
 | Local/demo configuration | Not supported for production use. |
 

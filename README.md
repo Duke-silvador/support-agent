@@ -1,6 +1,7 @@
 # Support Agent
 
 [![CI](https://github.com/Duke-silvador/support-agent/actions/workflows/ci.yml/badge.svg)](https://github.com/Duke-silvador/support-agent/actions/workflows/ci.yml)
+> **Demo / testing only: not production-ready.** See the warning below and docs/SECURITY_REVIEW.md.
 
 ## What this demonstrates
 

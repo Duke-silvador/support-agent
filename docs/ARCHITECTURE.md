@@ -2,7 +2,7 @@
 
 Scope: this document describes the code in this repository only. Every claim
 names a file and line, or a test. Anything not present in the tree is marked
-**haijafunikwa** ("not covered"). Deployment requirements are listed in
+**not covered** ("not covered"). Deployment requirements are listed in
 `docs/SECURITY_REVIEW.md` §3 and are not implemented here.
 
 ## System shape
@@ -104,10 +104,10 @@ existence leaks (`api/routes/approvals.py:58-62`).
 
 * TLS/ingress/WAF, KMS/secret manager, MFA at the IdP, per-day budgets, per-IP
   pre-auth limits, embedding-model/version metadata and re-index runbook, and a
-  real ITSM adapter: **haijafunikwa** (see `docs/SECURITY_REVIEW.md` §3 and README
+  real ITSM adapter: **not covered** (see `docs/SECURITY_REVIEW.md` §3 and README
   "Known production gaps").
-* CI execution on GitHub: **haijafunikwa** locally; `.github/workflows/ci.yml`
+* CI execution on GitHub: **not covered** locally; `.github/workflows/ci.yml`
   defines lint, audit, tests, evals, image scan and SBOM (verified previously in
   `docs/SECURITY_REVIEW.md` §4 with local commands, not on GitHub).
-* Answer/retrieval quality with a real provider: **haijafunikwa** in this tree
+* Answer/retrieval quality with a real provider: **not covered** in this tree
   (`docs/SECURITY_REVIEW.md` §5.2 item 1; see `docs/EVALS.md`).
