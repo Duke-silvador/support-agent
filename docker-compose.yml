@@ -145,6 +145,10 @@ services:
       target: runtime
     image: support-agent:local
     command: ["python", "-m", "support_agent.workers.outbox"]
+    # The runtime image's HEALTHCHECK probes the HTTP API; the worker has no
+    # listening port. Compose --wait must not treat that as a failure.
+    healthcheck:
+      disable: true
     environment:
       <<: *app-environment
       OTEL_ENABLED: ${OTEL_ENABLED:-true}
