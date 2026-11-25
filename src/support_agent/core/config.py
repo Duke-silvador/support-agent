@@ -72,6 +72,9 @@ class Settings(BaseSettings):
     # explicit local-dev flag may open it. Prod refuses to boot without it.
     operator_ids: str = ""
     allow_anon_operators: bool = False
+    # Optional pepper for the truncated SHA-256 actor hash in audit_events.
+    # Never a raw subject; set it by secret manager in production.
+    audit_hash_salt: SecretStr | None = None
 
     # --- request limits ----------------------------------------------------
     rate_limit_requests: int = Field(default=20, ge=1, le=10_000)

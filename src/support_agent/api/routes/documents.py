@@ -24,6 +24,7 @@ from support_agent.api.schemas import DocumentResponse
 from support_agent.core.config import Settings, get_settings
 from support_agent.core.identity import Identity, get_identity
 from support_agent.core.ratelimit import RateLimitResult
+from support_agent.db.audit import record_audit
 from support_agent.db.models import Chunk, Document
 from support_agent.db.session import get_session
 from support_agent.providers.factory import get_embedding_provider
@@ -79,6 +80,7 @@ async def upload_document(
             embedder=get_embedding_provider(),
             owner_id=identity.user_id,
             visibility=visibility,
+            commit=False,  # audit row joins this transaction before commit
         )
     except DocumentRejected as exc:
         raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc
@@ -90,6 +92,16 @@ async def upload_document(
 
     if result.duplicate:
         response.status_code = status.HTTP_200_OK
+
+    await record_audit(
+        session,
+        actor_sub=identity.user_id,
+        action="document.publish" if visibility == "public" else "document.upload",
+        resource_type="document",
+        resource_id=str(result.document_id),
+        outcome="ok",
+    )
+    await session.commit()
 
     logger.info(
         "document upload handled",
@@ -159,14 +171,24 @@ async def delete_document(
     if document.owner_id != identity.user_id and not operator:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="document not found")
 
+    audited_id = str(document.id)
+    audited_visibility = document.visibility
     await session.delete(document)
+    await record_audit(
+        session,
+        actor_sub=identity.user_id,
+        action="document.delete",
+        resource_type="document",
+        resource_id=audited_id,
+        outcome="ok",
+    )
     await session.commit()
     logger.info(
         "document deleted",
         extra={
             "user_id": identity.user_id,
-            "document_id": str(document.id),
-            "visibility": document.visibility,
+            "document_id": audited_id,
+            "visibility": audited_visibility,
         },
     )
     return Response(status_code=status.HTTP_204_NO_CONTENT)

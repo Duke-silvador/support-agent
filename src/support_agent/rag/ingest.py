@@ -78,8 +78,12 @@ async def ingest_document(
     embedder: EmbeddingProvider,
     owner_id: str,
     visibility: Visibility = "private",
+    commit: bool = True,
 ) -> IngestResult:
     """Validate, chunk, embed and store a document.
+
+    ``commit=False`` lets the caller append its audit row before committing, so
+    the document and its audit event share one transaction.
 
     Embedding input includes the markdown heading so section titles are
     searchable; the stored chunk content stays byte-for-byte as authored.
@@ -158,7 +162,10 @@ async def ingest_document(
 
     session.add(document)
     try:
-        await session.commit()
+        if commit:
+            await session.commit()
+        else:
+            await session.flush()
     except IntegrityError:
         # Concurrent upload of identical bytes by the same owner: fall back to
         # the winner's row.

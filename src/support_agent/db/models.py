@@ -144,6 +144,33 @@ class Approval(Base):
     )
 
 
+class AuditEvent(Base):
+    """Append-only security audit trail (DDL + grants in migration 0004).
+
+    ``actor_sub_hash`` is a truncated SHA-256, never the raw subject. No PII,
+    document text, prompt text or keys are stored here. The app role has only
+    INSERT/SELECT on this table, so a compromised app cannot rewrite history.
+    """
+
+    __tablename__ = "audit_events"
+
+    id: Mapped[UUID] = mapped_column(PGUUID(as_uuid=True), primary_key=True, default=uuid4)
+    ts: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
+    actor_sub_hash: Mapped[str] = mapped_column(String(16), nullable=False)
+    action: Mapped[str] = mapped_column(String(64), nullable=False)
+    resource_type: Mapped[str] = mapped_column(String(32), nullable=False)
+    resource_id: Mapped[str | None] = mapped_column(String(128))
+    outcome: Mapped[str] = mapped_column(String(32), nullable=False)
+    trace_id: Mapped[str | None] = mapped_column(String(32))
+
+    __table_args__ = (
+        Index("ix_audit_events_ts", "ts"),
+        Index("ix_audit_events_action_ts", "action", "ts"),
+    )
+
+
 class OutboxStatus:
     PENDING = "pending"
     IN_PROGRESS = "in_progress"

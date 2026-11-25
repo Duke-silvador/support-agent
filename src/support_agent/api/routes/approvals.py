@@ -31,6 +31,7 @@ from support_agent.api.schemas import ApprovalDecision, ApprovalResponse
 from support_agent.core.config import Settings, get_settings
 from support_agent.core.identity import Identity, get_identity
 from support_agent.core.ratelimit import RateLimitResult
+from support_agent.db.audit import record_audit
 from support_agent.db.models import Approval, EscalationOutbox, OutboxStatus
 from support_agent.db.session import get_session
 
@@ -71,9 +72,10 @@ async def get_approval(
         403: {"description": "Requester or non-operator cannot approve"},
         404: {"description": "Unknown approval"},
         409: {"description": "Already decided"},
-        503: {"description": "Decision stored; ticket dispatch is queued for retry"},
     },
 )
+# A failed inline dispatch is not a 5xx: the decision and outbox row are already
+# committed, and the worker retries the ticket.
 async def decide_approval(
     approval_id: UUID,
     decision: ApprovalDecision,
@@ -114,6 +116,16 @@ async def decide_approval(
     if approval.status == "approved":
         # Same transaction as the decision: either both exist or neither does.
         await enqueue_escalation(session, approval.id)
+    # Same transaction as the decision and the outbox row: an unaudited
+    # privileged decision cannot be committed.
+    await record_audit(
+        session,
+        actor_sub=identity.user_id,
+        action="approval.approve" if approval.status == "approved" else "approval.reject",
+        resource_type="approval",
+        resource_id=str(approval.id),
+        outcome="ok",
+    )
     await session.commit()
 
     row: EscalationOutbox | None = None
@@ -193,6 +205,15 @@ async def retry_dispatch(
             status_code=status.HTTP_502_BAD_GATEWAY,
             detail="escalation dispatch failed; it will be retried automatically",
         )
+    await record_audit(
+        session,
+        actor_sub=identity.user_id,
+        action="approval.dispatch",
+        resource_type="approval",
+        resource_id=str(approval.id),
+        outcome="ok",
+    )
+    await session.commit()
     return _to_response(approval, outbox=row)
 
 

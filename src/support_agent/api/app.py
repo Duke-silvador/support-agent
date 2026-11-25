@@ -4,7 +4,8 @@ import logging
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 
-from fastapi import FastAPI
+from fastapi import FastAPI, HTTPException, Request, Response
+from fastapi.exception_handlers import http_exception_handler
 
 from support_agent.api.middleware import BodySizeLimitMiddleware
 from support_agent.api.routes import approvals, chat, documents, health
@@ -13,6 +14,7 @@ from support_agent.core.identity import reset_verifiers
 from support_agent.core.logging import configure_logging
 from support_agent.core.redis import close_redis
 from support_agent.core.telemetry import configure_telemetry, shutdown_telemetry
+from support_agent.db.audit import record_denial
 from support_agent.db.session import dispose_engine, verify_embedding_dimension
 
 logger = logging.getLogger(__name__)
@@ -42,6 +44,9 @@ def create_app() -> FastAPI:
             "Local demo only — set AUTH_MODE=oidc before exposing this port.",
             settings.auth_mode,
         )
+    salt = settings.audit_hash_salt
+    if settings.environment == "prod" and (salt is None or not salt.get_secret_value()):
+        logger.warning("AUDIT_HASH_SALT is unset: audit actor hashes are unsalted in prod.")
     app = FastAPI(
         title="Support Agent",
         version="0.1.0",
@@ -61,7 +66,16 @@ def create_app() -> FastAPI:
         json_max_bytes=settings.max_json_bytes,
     )
 
+    @app.exception_handler(HTTPException)
+    async def audit_denials(request: Request, exc: HTTPException) -> Response:
+        await record_denial(request, exc)
+        return await http_exception_handler(request, exc)
+
     app.include_router(health.router)
+    # Legacy unauthenticated /health stays out of prod: public callers must use
+    # /health/ready (opaque) and operators use /health/details.
+    if settings.environment != "prod":
+        app.include_router(health.legacy_router)
     app.include_router(documents.router)
     app.include_router(chat.router)
     app.include_router(approvals.router)

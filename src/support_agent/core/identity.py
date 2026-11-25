@@ -86,9 +86,15 @@ async def get_identity(
     request: Request,
     settings: Annotated[Settings, Depends(get_settings)],
 ) -> Identity:
-    if settings.auth_mode == "oidc":
-        return await _identity_from_bearer(request, settings)
-    return _identity_from_header(request)
+    identity = (
+        await _identity_from_bearer(request, settings)
+        if settings.auth_mode == "oidc"
+        else _identity_from_header(request)
+    )
+    # The denial audit handler needs the verified subject without re-reading
+    # (and hashing) raw credentials from the request.
+    request.state.identity = identity
+    return identity
 
 
 async def _identity_from_bearer(request: Request, settings: Settings) -> Identity:
