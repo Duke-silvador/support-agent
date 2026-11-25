@@ -7,17 +7,23 @@ names a file and line, or a test. Anything not present in the tree is marked
 
 ## System shape
 
-`create_app()` (`src/support_agent/api/app.py:36-71`) builds one FastAPI app:
+`create_app()` (`src/support_agent/api/app.py:38-86`) builds one FastAPI app:
 
-* ASGI body guard: `BodySizeLimitMiddleware` (`api/app.py:58-62`, implementation
+* ASGI body guard: `BodySizeLimitMiddleware` (`api/app.py:63-67`, implementation
   `api/middleware.py:25-94`).
-* Four routers: `health`, `documents`, `chat`, `approvals` (`api/app.py:64-67`).
+* Four routers: `health`, `documents`, `chat`, `approvals` (`api/app.py:74-81`).
 * Startup verifies the embedding dimension and shutdown closes verifiers, Redis,
-  the DB engine and telemetry (`api/app.py:21-33`).
+  the DB engine and telemetry (`api/app.py:24-35`).
 * OpenTelemetry is wired once, before ASGI middleware is frozen
-  (`api/app.py:68-70`; `core/telemetry.py:46-101`).
+  (`api/app.py:82-84`; `core/telemetry.py:46-101`).
 * `/docs` and `/openapi.json` are disabled when `ENVIRONMENT=prod`
-  (`api/app.py:50-52`).
+  (`api/app.py:55-56`).
+* Health is split: static `/health/live` (`api/routes/health.py:30`), opaque public
+  `/health/ready` (`:39`), and operator-only `/health/details` (`:53`); the legacy
+  `/health` router is excluded in prod (`api/app.py:75-78`).
+* Security denials on audited paths are appended to `audit_events`
+  (`db/audit.py:69-130`); the app role cannot UPDATE or DELETE that table
+  (`migrations/versions/0004_audit_events.py:52`).
 
 | Component | Location | Responsibility |
 |---|---|---|
@@ -26,8 +32,8 @@ names a file and line, or a test. Anything not present in the tree is marked
 | Agent loop | `agents/loop.py:69-218` | Forced first search, bounded iterations, strict tool progression (`agents/loop.py:112-131`, `:221-231`). |
 | Tools | `agents/tools.py:161-188` | Exactly two tools: `search_docs` and `escalate_to_human`. |
 | Citation guard | `agents/verifier.py:27-58` | Drops ids not returned by retrieval; refuses an answer with no valid citation. |
-| RAG | `rag/ingest.py:72-192`; `rag/retriever.py:34-83` | Validate → scan → chunk → embed → store; owner/public-scoped cosine search. |
-| Models | `db/models.py:35-194` | `documents`, `chunks` (HNSW index `:98-103`), `approvals`, `escalation_outbox`. |
+| RAG | `rag/ingest.py:72-210`; `rag/retriever.py:34-83` | Validate → scan → chunk → embed → store; owner/public-scoped cosine search. |
+| Models | `db/models.py:35-221` | `documents`, `chunks` (HNSW index `:98-103`), `approvals`, `escalation_outbox`, `audit_events` (`:147-171`). |
 | Cache | `core/cache.py:41-70` | Viewer-scoped answer key with corpus version, models and pipeline knobs. |
 | Providers | `providers/factory.py:17-40` | `fake`, `openai`, `anthropic` (LLM); `fake`, `openai` (embeddings). |
 | Escalation outbox | `agents/outbox.py:33-204`; `workers/outbox.py` | Atomic decision → outbox, `SKIP LOCKED` claims, backoff, stored `ticket_ref`. |

@@ -58,7 +58,7 @@ Stack: Python 3.12 · FastAPI · PostgreSQL 16 + pgvector (HNSW) · Redis 7 · O
 
 ```bash
 docker compose up -d --build
-curl http://localhost:8000/health
+curl http://localhost:8000/health/ready
 ```
 
 | URL | What |
@@ -90,7 +90,7 @@ but **not** embeddings, so `LLM_PROVIDER=anthropic` must be paired with
 
 ## API
 
-All endpoints except `/health` require an authenticated identity (see below).
+All endpoints except `/health/live` and `/health/ready` require an authenticated identity (see below).
 
 ### `POST /documents`
 
@@ -211,10 +211,16 @@ The worker runs as the `worker` compose service (`python -m support_agent.worker
 and is safe to scale horizontally: due rows are claimed with `FOR UPDATE SKIP LOCKED`,
 and a claim abandoned by a dead worker is reclaimed after `OUTBOX_STALE_SECONDS`.
 
-### `GET /health`
+### Health endpoints
 
-Returns `200` when Postgres and Redis respond, `503` otherwise, plus the active
-(non-secret) provider configuration.
+* `GET /health/live` — `200 {"status":"ok"}` from the process alone; no DB or Redis I/O.
+* `GET /health/ready` — `200 {"status":"ok"}` or `503 {"status":"unavailable"}` after
+  probing Postgres and Redis. The public body never names dependencies, providers or
+  the environment. Container healthchecks use this route.
+* `GET /health/details` — the full diagnostic body (environment, provider names,
+  dependency checks), for operators only (`403` otherwise).
+* `GET /health` — legacy alias retained outside `prod` for local tooling; it is not
+  registered in production and is hidden from OpenAPI. New callers must not use it.
 
 ## Identity: OIDC (Keycloak locally) or the header stub
 
@@ -251,7 +257,7 @@ docker compose up -d app worker
 curl -s -X POST http://localhost:8081/realms/support-agent/protocol/openid-connect/token \
   -d grant_type=password -d client_id=support-agent-api \
   -d username=agent-user -d password=agent-user-local-pw | jq -r .access_token
-curl -H "Authorization: Bearer $TOKEN" http://localhost:8000/health
+curl -H "Authorization: Bearer $TOKEN" http://localhost:8000/health/details
 ```
 
 The whole OIDC path is verified end-to-end by `scripts/verify_oidc.py` (tokens →
@@ -491,5 +497,7 @@ closed in the deployment:
 * **The bundled Keycloak realm is a demo.** `sslRequired: none`, a public client with
   the password grant and no brute-force protection or MFA. Import a hardened realm
   for anything but local use.
-* **`/health` performs datastore round-trips** and reports `environment`/provider
-  names; restrict it at the ingress (or split liveness/readiness) in production.
+* **Health is split**: `/health/live` is static, `/health/ready` is opaque and public,
+  and environment/provider names require an operator on `/health/details`. The legacy
+  `/health` remains only outside `prod`; an ingress should still rate-limit readiness
+  probes (no per-IP pre-auth limit exists in this repo).
