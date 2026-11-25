@@ -14,7 +14,21 @@ _SETTINGS = get_settings()
 _MAX_QUESTION = _SETTINGS.max_question_chars
 
 
+class LivenessResponse(BaseModel):
+    """Static process check: no dependency state, no environment metadata."""
+
+    status: Literal["ok"]
+
+
+class ReadinessResponse(BaseModel):
+    """Public dependency check: ok/unavailable only, never a detail."""
+
+    status: Literal["ok", "unavailable"]
+
+
 class HealthResponse(BaseModel):
+    """Operator-only diagnostic view (never exposed on a public route in prod)."""
+
     status: Literal["ok", "degraded"]
     service: str
     version: str

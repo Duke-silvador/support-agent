@@ -24,6 +24,8 @@ from uuid import uuid4
 import httpx
 import yaml
 
+from support_agent.core.config import get_settings
+
 DATA_DIR = Path(__file__).resolve().parent / "data"
 CASES_FILE = Path(__file__).resolve().parent / "cases.yaml"
 BASE_URL = os.environ.get("EVAL_BASE_URL", "http://localhost:8000")
@@ -196,11 +198,28 @@ async def run() -> int:
     user = os.environ.get("EVAL_USER_ID") or f"eval-{RUN_ID}"
     async with httpx.AsyncClient(base_url=BASE_URL, timeout=90.0) as client:
         try:
-            health = await client.get("/health")
+            health = await client.get("/health/ready")
         except httpx.HTTPError as exc:
             print(f"cannot reach {BASE_URL}: {exc}")
             return 2
-        providers = health.json().get("providers") or {}
+        if health.status_code != 200:
+            print(f"API is not ready: {health.status_code} {health.text[:300]}")
+            return 2
+        # Public readiness is opaque. Operator details are best-effort; local
+        # settings are the fallback for the informational banner only.
+        settings = get_settings()
+        providers: dict[str, str] = {}
+        operator = next(iter(settings.operators), None)
+        if operator:
+            details = await client.get("/health/details", headers={"X-User-ID": operator})
+            if details.status_code == 200:
+                providers = details.json().get("providers") or {}
+        if not providers:
+            providers = {
+                "llm": settings.llm_provider,
+                "llm_model": settings.llm_model,
+                "embedding": settings.embedding_provider,
+            }
         print(f"Evals: {len(cases)} cases -> {BASE_URL}")
         print(
             f"Providers: llm={providers.get('llm', '?')} "

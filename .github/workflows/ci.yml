@@ -111,10 +111,10 @@ jobs:
         run: |
           uvicorn support_agent.api.app:app --host 127.0.0.1 --port 8000 &
           for i in $(seq 1 30); do
-            if curl -fsS http://127.0.0.1:8000/health; then break; fi
+            if curl -fsS http://127.0.0.1:8000/health/ready; then break; fi
             sleep 1
           done
-          curl -fsS http://127.0.0.1:8000/health
+          curl -fsS http://127.0.0.1:8000/health/ready
       - name: reset corpus and cache before evals
         # Integration tests upload documents into the same database; evals need
         # an isolated corpus (and a cold cache) to be reproducible.

@@ -453,20 +453,24 @@ async def main() -> int:
     print(f"OIDC verification run {RUN}", flush=True)
     print(f"base_url={BASE_URL} token_url={TOKEN_URL}", flush=True)
     async with httpx.AsyncClient(base_url=BASE_URL, timeout=60.0) as client:
-        health = await client.get("/health")
+        health = await client.get("/health/ready")
         if health.status_code != 200:
-            print(f"API is not healthy: {health.status_code} {health.text[:300]}")
+            print(f"API is not ready: {health.status_code} {health.text[:300]}")
             return 2
-        providers = health.json().get("providers") or {}
-        print(
-            f"providers: llm={providers.get('llm')} embedding={providers.get('embedding')}",
-            flush=True,
-        )
 
         tokens = await phase_tokens(client)
         if len(tokens) != len(PASSWORDS):
             print("cannot continue without all tokens")
             return 2
+        # Provider names are operator-only; the public readiness body is opaque.
+        details = await client.get("/health/details", headers=bearer(tokens["operator-1"]))
+        providers: dict[str, str] = {}
+        if details.status_code == 200:
+            providers = details.json().get("providers") or {}
+        print(
+            f"providers: llm={providers.get('llm')} embedding={providers.get('embedding')}",
+            flush=True,
+        )
 
         await phase_unauthenticated(client)
         await phase_rate_limit(client, tokens["other-user"])
