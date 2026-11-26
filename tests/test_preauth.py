@@ -128,5 +128,8 @@ async def test_unknown_kid_is_cached_and_not_refetched(
     with pytest.raises(TokenError):
         await verifier.verify("dummy")
     assert StubClient.calls == 1
-    ttl = await fake_redis.ttl("oidc:unknown-kid:https://issuer.example:bad-kid")
+    import hashlib
+
+    digest = hashlib.sha256(b"https://issuer.example:bad-kid").hexdigest()[:32]
+    ttl = await fake_redis.ttl(f"oidc:unknown-kid:{digest}")
     assert 0 < ttl <= 60

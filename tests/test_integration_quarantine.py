@@ -58,6 +58,15 @@ async def _ask(client: httpx.AsyncClient, question: str, user: str) -> httpx.Res
     )
 
 
+async def _ask_cached(client: httpx.AsyncClient, question: str, user: str) -> httpx.Response:
+    """No `Cache-Control` override: exercise the normal cache path."""
+    return await client.post(
+        "/chat",
+        json={"question": question},
+        headers={"X-User-ID": user},
+    )
+
+
 async def _status(document_id: str) -> str:
     async with get_session_factory()() as session:
         document = await session.scalar(select(Document).where(Document.id == _uuid(document_id)))
@@ -135,6 +144,38 @@ async def test_flagged_document_is_quarantined_and_retrieval_hides_it(
     assert answered.status_code == 200, answered.text
     assert answered.json()["refused"] is False
     assert any(marker in c["snippet"] for c in answered.json()["citations"])
+
+
+async def test_review_invalidates_cached_answer_without_no_cache(
+    client: httpx.AsyncClient,
+) -> None:
+    marker = uuid4().hex[:10]
+    question = f"What is the {marker} refund window?"
+    uploaded = await _upload(client, _hostile(marker), "cache-review-owner")
+    assert uploaded.status_code == 201, uploaded.text
+    document_id = uploaded.json()["document_id"]
+
+    first = await _ask_cached(client, question, "cache-review-owner")
+    assert first.status_code == 200, first.text
+    assert first.headers["X-Cache"] == "MISS"
+    assert first.json()["refused"] is True
+
+    # A no-cache read would hide a stale-cache bug; force no override here.
+    repeat = await _ask_cached(client, question, "cache-review-owner")
+    assert repeat.headers["X-Cache"] == "HIT"
+
+    approved = await client.post(
+        f"/documents/{document_id}/review",
+        json={"decision": "approve"},
+        headers={"X-User-ID": "operator-2"},
+    )
+    assert approved.status_code == 200, approved.text
+
+    after = await _ask_cached(client, question, "cache-review-owner")
+    assert after.status_code == 200, after.text
+    assert after.headers["X-Cache"] == "MISS"
+    assert after.json()["refused"] is False
+    assert any(marker in c["snippet"] for c in after.json()["citations"])
 
 
 async def test_rejected_document_stays_inactive_and_is_audited(

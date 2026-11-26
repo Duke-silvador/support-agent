@@ -2,12 +2,18 @@
 
 from __future__ import annotations
 
+import asyncio
 from datetime import date
 
 import fakeredis.aioredis
 import pytest
 
-from support_agent.core.budget import BudgetExceeded, check_budget, consume_budget
+from support_agent.core.budget import (
+    BudgetExceeded,
+    check_budget,
+    consume_budget,
+    reserve_budget,
+)
 
 _DAY = date(2026, 11, 26)
 
@@ -84,3 +90,89 @@ async def test_budget_fails_closed_when_redis_is_down() -> None:
             token_limit=3000,
             embedding_limit=10,
         )
+
+
+@pytest.mark.asyncio
+async def test_concurrent_reserves_cannot_overspend_the_cap(
+    fake_redis: fakeredis.aioredis.FakeRedis,
+) -> None:
+    async def attempt() -> bool:
+        try:
+            await reserve_budget(
+                fake_redis,
+                user_id="race",
+                day=_DAY,
+                token_limit=10,
+                embedding_limit=10,
+                tokens=4,
+            )
+        except BudgetExceeded:
+            return False
+        return True
+
+    results = await asyncio.gather(*(attempt() for _ in range(5)))
+    assert results.count(True) == 2
+    assert await fake_redis.get(f"budget:v1:race:{_DAY.isoformat()}:tokens") == "8"
+
+
+@pytest.mark.asyncio
+async def test_rejected_reserve_does_not_charge_the_counter(
+    fake_redis: fakeredis.aioredis.FakeRedis,
+) -> None:
+    await consume_budget(fake_redis, user_id="alice", day=_DAY, tokens=9)
+    with pytest.raises(BudgetExceeded):
+        await reserve_budget(
+            fake_redis,
+            user_id="alice",
+            day=_DAY,
+            token_limit=10,
+            embedding_limit=10,
+            tokens=2,
+        )
+    assert await fake_redis.get(f"budget:v1:alice:{_DAY.isoformat()}:tokens") == "9"
+
+
+@pytest.mark.asyncio
+async def test_settle_replaces_the_reservation_with_actual_usage(
+    fake_redis: fakeredis.aioredis.FakeRedis,
+) -> None:
+    reservation = await reserve_budget(
+        fake_redis,
+        user_id="alice",
+        day=_DAY,
+        token_limit=3000,
+        embedding_limit=10,
+        tokens=800,
+        embeddings=1,
+    )
+    await consume_budget(
+        fake_redis,
+        user_id="alice",
+        day=_DAY,
+        tokens=200,
+        embeddings=1,
+        reserved_tokens=reservation.reserved_tokens,
+        reserved_embeddings=reservation.reserved_embeddings,
+    )
+    result = await check_budget(
+        fake_redis, user_id="alice", day=_DAY, token_limit=3000, embedding_limit=10
+    )
+    assert (result.tokens_used, result.embeddings_used) == (200, 1)
+
+
+@pytest.mark.asyncio
+async def test_settle_never_leaves_a_negative_counter(
+    fake_redis: fakeredis.aioredis.FakeRedis,
+) -> None:
+    await consume_budget(fake_redis, user_id="alice", day=_DAY, embeddings=1)
+    await consume_budget(fake_redis, user_id="alice", day=_DAY, embeddings=0, reserved_embeddings=1)
+    assert await fake_redis.get(f"budget:v1:alice:{_DAY.isoformat()}:embeddings") is None
+
+
+@pytest.mark.asyncio
+async def test_reserve_sets_a_ttl(fake_redis: fakeredis.aioredis.FakeRedis) -> None:
+    await reserve_budget(
+        fake_redis, user_id="alice", day=_DAY, token_limit=3000, embedding_limit=10, tokens=1
+    )
+    ttl = await fake_redis.ttl(f"budget:v1:alice:{_DAY.isoformat()}:tokens")
+    assert 0 < ttl <= 172_800
