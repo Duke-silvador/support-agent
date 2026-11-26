@@ -70,7 +70,7 @@ async def chat(
     session: Annotated[AsyncSession, Depends(get_session)],
     settings: Annotated[Settings, Depends(get_settings)],
     _rate: Annotated[RateLimitResult, Depends(enforce_rate_limit)],
-    _budget: Annotated[BudgetResult, Depends(enforce_daily_budget)],
+    budget: Annotated[BudgetResult, Depends(enforce_daily_budget)],
 ) -> ChatResponse:
     conversation_id = payload.conversation_id or f"c-{uuid4().hex[:16]}"
     redis_client = get_redis()
@@ -140,6 +140,9 @@ async def chat(
         day=datetime.now(tz=UTC).date().isoformat(),
         tokens=answer.input_tokens + answer.output_tokens,
         embeddings=1,  # one query vector for retrieval
+        reserved_tokens=budget.reserved_tokens,
+        reserved_embeddings=budget.reserved_embeddings,
+        best_effort=True,
     )
     result = _to_response(answer, conversation_id=conversation_id, cached=False)
     if answer.approval is None:

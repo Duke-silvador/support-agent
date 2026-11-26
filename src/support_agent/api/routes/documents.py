@@ -20,7 +20,7 @@ from fastapi import APIRouter, Depends, File, Form, HTTPException, Response, Upl
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from support_agent.api.deps import enforce_daily_budget, enforce_rate_limit, is_operator
+from support_agent.api.deps import enforce_rate_limit, enforce_upload_daily_budget, is_operator
 from support_agent.api.schemas import DocumentResponse, DocumentReview
 from support_agent.core.budget import BudgetResult, consume_budget
 from support_agent.core.config import Settings, get_settings
@@ -60,7 +60,7 @@ async def upload_document(
     settings: Annotated[Settings, Depends(get_settings)],
     identity: Annotated[Identity, Depends(get_identity)],
     _rate: Annotated[RateLimitResult, Depends(enforce_rate_limit)],
-    _budget: Annotated[BudgetResult, Depends(enforce_daily_budget)],
+    budget: Annotated[BudgetResult, Depends(enforce_upload_daily_budget)],
     visibility: Annotated[Visibility, Form()] = "private",
 ) -> DocumentResponse:
     if visibility == "public" and not is_operator(identity.user_id, settings, identity.roles):
@@ -112,6 +112,8 @@ async def upload_document(
             user_id=identity.user_id,
             day=datetime.now(tz=UTC).date().isoformat(),
             embeddings=result.chunk_count,
+            reserved_embeddings=budget.reserved_embeddings,
+            best_effort=True,
         )
     await session.commit()
 
@@ -275,6 +277,9 @@ async def review_document(
     document.status = (
         DocumentStatus.ACTIVE if decision.decision == "approve" else DocumentStatus.REJECTED
     )
+    # Advances the corpus revision so a cached answer cannot outlive this
+    # decision even if the held-document count later returns to its old value.
+    document.updated_at = datetime.now(tz=UTC)
     outcome = "approved" if decision.decision == "approve" else "rejected"
     await record_audit(
         session,

@@ -7,7 +7,12 @@ from typing import Annotated
 
 from fastapi import Depends, HTTPException, Response, status
 
-from support_agent.core.budget import BudgetExceeded, BudgetResult, BudgetUnavailable, check_budget
+from support_agent.core.budget import (
+    BudgetExceeded,
+    BudgetResult,
+    BudgetUnavailable,
+    reserve_budget,
+)
 from support_agent.core.config import Settings, get_settings
 from support_agent.core.identity import get_user_id
 from support_agent.core.ratelimit import RateLimitResult, RateLimitUnavailable, check_rate_limit
@@ -73,18 +78,23 @@ async def enforce_rate_limit(
     return result
 
 
-async def enforce_daily_budget(
-    user_id: _USER,
-    settings: _SETTINGS_DEP,
+async def _enforce_budget(
+    user_id: str,
+    settings: Settings,
+    *,
+    tokens: int,
+    embeddings: int,
 ) -> BudgetResult:
-    """UTC daily token/embedding caps per verified subject. Fails closed."""
+    """Reserve an estimate atomically; the route settles it to actual usage."""
     try:
-        return await check_budget(
+        return await reserve_budget(
             get_redis(),
             user_id=user_id,
             day=datetime.now(tz=UTC).date().isoformat(),
             token_limit=settings.daily_token_budget,
             embedding_limit=settings.daily_embedding_budget,
+            tokens=tokens,
+            embeddings=embeddings,
         )
     except BudgetExceeded as exc:
         raise HTTPException(
@@ -103,3 +113,26 @@ async def enforce_daily_budget(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
             detail="daily budget store unavailable; retry shortly",
         ) from exc
+
+
+async def enforce_daily_budget(
+    user_id: _USER,
+    settings: _SETTINGS_DEP,
+) -> BudgetResult:
+    """Chat: reserve the output cap plus one query vector before the call."""
+    return await _enforce_budget(user_id, settings, tokens=settings.max_output_tokens, embeddings=1)
+
+
+async def enforce_upload_daily_budget(
+    user_id: _USER,
+    settings: _SETTINGS_DEP,
+) -> BudgetResult:
+    """Upload: reserve a bounded chunk estimate, settle to the real count.
+
+    Reserving the full 500-chunk cap would reject legitimate small documents
+    after only 20 uploads; 100 keeps the daily budget useful while still
+    bounding a concurrent upload flood to a small multiple of the cap.
+    """
+    return await _enforce_budget(
+        user_id, settings, tokens=0, embeddings=min(100, settings.max_chunks_per_document)
+    )
