@@ -108,10 +108,10 @@ existence leaks (`api/routes/approvals.py:58-62`).
 
 ## Not covered by this repository
 
-* TLS/ingress/WAF, KMS/secret manager, MFA at the IdP, per-day budgets, per-IP
-  pre-auth limits, embedding-model/version metadata and re-index runbook, and a
-  real ITSM adapter: **not covered** (see `docs/SECURITY_REVIEW.md` §3 and README
-  "Known production gaps").
+* TLS/ingress/WAF, KMS/secret manager, MFA at the IdP, embedding-model/version
+  metadata and re-index runbook, and a real ITSM adapter: **not covered** (see
+  `docs/SECURITY_REVIEW.md` §3 and README "Known production gaps"). Per-day budgets
+  and per-IP pre-auth limits are implemented (`core/budget.py`, `core/ratelimit.py`).
 * CI execution on GitHub: **not covered** locally; `.github/workflows/ci.yml`
   defines lint, audit, tests, evals, image scan and SBOM (verified previously in
   `docs/SECURITY_REVIEW.md` §4 with local commands, not on GitHub).

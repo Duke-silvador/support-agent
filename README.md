@@ -30,8 +30,8 @@ Documentation: [Architecture](docs/ARCHITECTURE.md) · [Threat model](docs/THREA
 >   does not exist in this repo.
 > * **No KMS / secret manager.** Every credential is an environment variable;
 >   there is no rotation and no KMS-backed encryption.
-> * **No MFA or per-day budgets.** Only a per-subject request window exists
->   (20 req/min); token/embedding budgets and IP-level limits are missing.
+> * **No MFA.** Per-subject request windows (20 req/min), a pre-auth per-IP/route
+>   window, and UTC daily token/embedding budgets are enforced; MFA belongs at the IdP.
 > * **Escalation is a stub.** `agents/escalation.py` logs a ticket reference and
 >   returns `SUP-…`; wire it to the real ITSM (idempotent on `approval.id`).
 > * **Compose credentials are for local testing only** — the Postgres roles
@@ -470,10 +470,13 @@ These are deliberate, documented gaps — the app is not production-ready until 
 closed in the deployment:
 
 * **Knowledge-base writes are authorized per owner.** Uploads are private by default,
-  publishing to the shared corpus requires an operator, and retrieval/GET/DELETE filter
-  at SQL level. Residual: quarantining documents with `injection_flags` until reviewed.
-* **Identity is OIDC-ready; limits are per verified subject.** Residual: per-day
-  token/embedding budgets and per-IP abuse limits.
+  publishing requires an operator, retrieval/GET/DELETE filter at SQL level, and flagged
+  uploads start `quarantined` until an operator reviews them. Residual: detection uses
+  narrow static patterns, not a classifier.
+* **Identity is OIDC-ready; limits are layered.** A pre-auth per-IP/route window runs
+  before identity resolution, then a per-subject request window and atomic UTC daily
+  token/embedding budgets (429 with `detail.reason`). Residual: budgets settle to actual
+  usage after the call, so a single over-reserved request may overshoot by its delta.
 * **Datastores are password-protected but still plaintext in the cluster.** Require
   `rediss://` / `sslmode=require`, KMS-backed secrets and rotation outside local dev.
   Runtime roles are already least-privilege (`support_app` cannot DDL).
@@ -495,14 +498,15 @@ closed in the deployment:
   the port to `127.0.0.1` only. Any real deployment must set `AUTH_MODE=oidc` (prod
   refuses to boot otherwise) and should front the API with an ingress that strips
   `X-User-ID`.
-* **No pre-auth rate limit.** The limiter runs after identity resolution, so forged
-  tokens still cost a JWKS lookup/signature check; an unknown `kid` triggers a JWKS
-  refresh. Production needs an IP/route limiter in front of the API plus a negative
-  `kid` cache.
+* **Pre-auth abuse is bounded but not eliminated.** A fail-closed per-IP/route window
+  runs outermost before identity/body parsing, and unknown `kid`s are briefly cached
+  (hashed key) to stop repeated JWKS refreshes. Only `/health/live` and `/health/ready`
+  are exempt; `/health/details` is charged. An ingress/WAF is still recommended for
+  distributed floods.
 * **The bundled Keycloak realm is a demo.** `sslRequired: none`, a public client with
   the password grant and no brute-force protection or MFA. Import a hardened realm
   for anything but local use.
 * **Health is split**: `/health/live` is static, `/health/ready` is opaque and public,
   and environment/provider names require an operator on `/health/details`. The legacy
-  `/health` remains only outside `prod`; an ingress should still rate-limit readiness
-  probes (no per-IP pre-auth limit exists in this repo).
+  `/health` remains only outside `prod`. Probes are exempt from the pre-auth window so
+  a flood cannot flip pod health; an ingress should still rate-limit them.

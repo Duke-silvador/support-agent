@@ -81,8 +81,8 @@ This file is updated after every review round. The final section records the las
 | S3-1 | High | Body cap bypassable by sending a non-JSON `Content-Type` (uncapped buffer before auth). | **FIXED** | `_limit_for` now caps every `POST/PUT/PATCH`; `tests/test_upload_limit.py::test_non_json_bodies_are_capped_by_content_not_content_type`. |
 | S3-2 | High | `AUTH_MODE=header` is the shipped default and compose published `0.0.0.0:8000`; `X-User-ID: operator-1` is an admin bypass. | **PARTIAL** | Startup WARN when header mode is active; compose binds `127.0.0.1:8000:8000`; prod still refuses non-OIDC. Residual: header mode remains the local default by design (documented in README). |
 | S3-3 | Medium | Operator role trusted `roles`/`groups` claims; no `azp`/token-type binding. | **FIXED** | `extract_roles` reads only `realm_access.roles`; `verify()` rejects a foreign `azp`/`client_id` and `typ=ID`/`token_use=id`. Tests: `tests/test_auth.py::test_roles_are_collected_only_from_keycloak_realm_roles`, `::test_token_for_another_client_is_rejected`, `::test_identity_token_is_rejected`. |
-| S3-4 | Medium | No pre-auth rate limit; unknown `kid` forces a JWKS refresh per request. | **OPEN (gap)** | Requires a Redis IP/route limiter in middleware plus a negative `kid` cache. Documented in §3. |
-| S3-5 | Medium | One upload can cost ~2,500 embeddings; `no-cache` is a free cost bypass (no budgets). | **PARTIAL** | `MAX_CHUNKS_PER_DOCUMENT` (default 500) rejects before embedding; per-subject daily token/embedding budgets remain a gap (§3). |
+| S3-4 | Medium | No pre-auth rate limit; unknown `kid` forces a JWKS refresh per request. | **FIXED** | Fail-closed per-IP/route Redis window runs outermost before identity/body parsing; unknown `kid`s are briefly cached under a hashed key. Tests: `tests/test_preauth.py`. Residual: distributed floods need an ingress/WAF. |
+| S3-5 | Medium | One upload can cost ~2,500 embeddings; `no-cache` is a free cost bypass (no budgets). | **FIXED** | `MAX_CHUNKS_PER_DOCUMENT` rejects before embedding; atomic UTC daily token/embedding budgets reserve up front and settle to actual usage. Tests: `tests/test_budget.py`, `tests/test_integration_budget.py`. Residual: one over-reserved call may overshoot by its delta. |
 | S3-6 | Medium | Local realm allows plaintext + password grant, no brute-force/MFA. | **OPEN (gap)** | Demo realm only; production must import a hardened realm (documented in README). |
 | S3-7 | Low | `/health` does datastore I/O and publishes environment/providers. | **OPEN (gap)** | Restrict at the ingress or split liveness/readiness in the deployment (§3). |
 | R3-1 | Medium | `CACHE_TTL_SECONDS=0` still served reads; key ignored prompt/retrieval settings. | **FIXED** | See R-L4 above. |
@@ -101,8 +101,8 @@ requirements that must be closed before public production:
 
 1. TLS for Postgres/Redis (`sslmode=require`, `rediss://`), KMS/secret manager and
    credential rotation. Credentials are env-driven today, not KMS-backed.
-2. Per-subject daily token/embedding budgets and IP-level abuse limits (only a
-   per-subject request window exists).
+2. Ingress/WAF rate limiting for distributed floods: the app already enforces a
+   per-IP pre-auth window, per-subject request windows and atomic daily budgets.
 3. Embedding-model/version metadata and a re-index runbook.
 4. WAF / TLS / Gateway / Ingress manifests, and `/health` restricted at the edge.
 5. OTLP export is plaintext inside the cluster; mTLS to the collector is not configured.
@@ -489,9 +489,10 @@ Every gate below was executed on this host against the final tree. Numbers in
 ### 5.3 Residual risk accepted
 
 The gaps in §3 remain deployment work, not code defects. The highest-value ones
-are: TLS and a secret manager for Postgres/Redis, per-subject daily budgets,
-embedding-model/version metadata with a re-index runbook, ingress/WAF/TLS with
-`/health` restricted, OTLP mTLS, and MFA for operator accounts at the IdP.
+are: TLS and a secret manager for Postgres/Redis, embedding-model/version metadata
+with a re-index runbook, ingress/WAF/TLS with `/health` restricted, OTLP mTLS, and
+MFA for operator accounts at the IdP. Daily budgets and pre-auth limits are
+implemented but only bound spend per user/IP — they are not a substitute for an edge.
 
 ### 5.4 Actions only the owner can take
 
