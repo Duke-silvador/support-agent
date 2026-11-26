@@ -15,6 +15,9 @@ env:
   # instead of building it: the installed dependency set then comes exclusively
   # from the hashed lockfile.
   PYTHONPATH: src
+  # ENVIRONMENT=test now refuses to boot without an audit salt. This is a
+  # CI-only dummy value; production receives a real secret from its manager.
+  AUDIT_HASH_SALT: ci-only-dummy-salt
 
 jobs:
   lint:
