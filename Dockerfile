@@ -1,6 +1,9 @@
 # syntax=docker/dockerfile:1.7@sha256:a57df69d0ea827fb7266491f2813635de6f17269be881f696fbfdf2d83dda33e
 # ---------- base: digest-pinned Python + Debian security updates ----------
-# Base image pinned by tag *and* digest for reproducible, tamper-evident builds.
+# Base image pinned by tag *and* digest: the start state is tamper-evident and
+# byte-identical on every build. The apt step below deliberately floats to the
+# latest security patches, so the final layer is not bit-reproducible over time;
+# `make scan` is the gate that makes that trade-off safe.
 # Bump procedure: `docker buildx imagetools inspect python:3.12-slim`, copy the
 # new digest, rebuild, run `make scan`.
 FROM python:3.12-slim@sha256:5e2bdb1b0d542d5039cffb8181c65930093949194a65c365dfb1b0fe13a4fa5b AS base

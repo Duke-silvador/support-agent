@@ -29,7 +29,14 @@ x-app-environment: &app-environment
   ALLOW_ANON_OPERATORS: ${ALLOW_ANON_OPERATORS:-false}
   RATE_LIMIT_REQUESTS: ${RATE_LIMIT_REQUESTS:-20}
   RATE_LIMIT_WINDOW_SECONDS: ${RATE_LIMIT_WINDOW_SECONDS:-60}
+  PRE_AUTH_REQUESTS: ${PRE_AUTH_REQUESTS:-120}
+  PRE_AUTH_WINDOW_SECONDS: ${PRE_AUTH_WINDOW_SECONDS:-60}
+  UNKNOWN_KID_CACHE_SECONDS: ${UNKNOWN_KID_CACHE_SECONDS:-30}
+  DAILY_TOKEN_BUDGET: ${DAILY_TOKEN_BUDGET:-200000}
+  DAILY_EMBEDDING_BUDGET: ${DAILY_EMBEDDING_BUDGET:-10000}
   CACHE_TTL_SECONDS: ${CACHE_TTL_SECONDS:-3600}
+  # Required outside `local`; local defaults to empty so the demo still boots.
+  AUDIT_HASH_SALT: ${AUDIT_HASH_SALT:-}
   OTEL_SERVICE_NAME: support-agent
   OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-collector:4317
   # `header` is the spoofable local stub; `oidc` validates bearer JWTs.
@@ -145,10 +152,18 @@ services:
       target: runtime
     image: support-agent:local
     command: ["python", "-m", "support_agent.workers.outbox"]
-    # The runtime image's HEALTHCHECK probes the HTTP API; the worker has no
-    # listening port. Compose --wait must not treat that as a failure.
+    # The worker has no HTTP port: it writes a heartbeat file every poll, and
+    # this check fails if the loop is stuck or dead.
     healthcheck:
-      disable: true
+      test:
+        [
+          "CMD-SHELL",
+          "python -c 'import sys; from support_agent.workers.outbox import heartbeat_is_fresh; sys.exit(0 if heartbeat_is_fresh() else 1)'",
+        ]
+      interval: 10s
+      timeout: 5s
+      retries: 3
+      start_period: 15s
     environment:
       <<: *app-environment
       OTEL_ENABLED: ${OTEL_ENABLED:-true}

@@ -15,7 +15,6 @@ env:
   # instead of building it: the installed dependency set then comes exclusively
   # from the hashed lockfile.
   PYTHONPATH: src
-  PIP_AUDIT_VERSION: "2.9.0"
 
 jobs:
   lint:
@@ -30,10 +29,12 @@ jobs:
           cache-dependency-path: |
             requirements.lock
             requirements-dev.lock
-      - name: install (hashed lockfile)
+      - name: install (hashed lockfiles)
         run: |
           pip install --no-deps --require-hashes -r requirements-dev.lock
-          pip install "pip-audit==${PIP_AUDIT_VERSION}"
+          # CI-only auditing tool: its own transitive deps are pinned with
+          # hashes so every install in this job is tamper-evident.
+          pip install --no-deps --require-hashes -r requirements-audit.lock
       - name: ruff (lint)
         run: ruff check .
       - name: ruff (format)
