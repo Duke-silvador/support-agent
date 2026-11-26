@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+from datetime import UTC, datetime
 from typing import Annotated
 from uuid import uuid4
 
@@ -14,7 +15,7 @@ from pydantic import ValidationError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from support_agent.agents.loop import AgentAnswer, run_agent
-from support_agent.api.deps import enforce_rate_limit
+from support_agent.api.deps import enforce_daily_budget, enforce_rate_limit
 from support_agent.api.schemas import (
     ApprovalRefSchema,
     ChatRequest,
@@ -22,6 +23,7 @@ from support_agent.api.schemas import (
     CitationSchema,
     UsageSchema,
 )
+from support_agent.core.budget import BudgetResult, consume_budget
 from support_agent.core.cache import (
     build_cache_key,
     corpus_version,
@@ -68,6 +70,7 @@ async def chat(
     session: Annotated[AsyncSession, Depends(get_session)],
     settings: Annotated[Settings, Depends(get_settings)],
     _rate: Annotated[RateLimitResult, Depends(enforce_rate_limit)],
+    _budget: Annotated[BudgetResult, Depends(enforce_daily_budget)],
 ) -> ChatResponse:
     conversation_id = payload.conversation_id or f"c-{uuid4().hex[:16]}"
     redis_client = get_redis()
@@ -131,6 +134,13 @@ async def chat(
             detail="the assistant is temporarily unavailable; please retry",
         ) from exc
 
+    await consume_budget(
+        redis_client,
+        user_id=user_id,
+        day=datetime.now(tz=UTC).date().isoformat(),
+        tokens=answer.input_tokens + answer.output_tokens,
+        embeddings=1,  # one query vector for retrieval
+    )
     result = _to_response(answer, conversation_id=conversation_id, cached=False)
     if answer.approval is None:
         await set_cached(

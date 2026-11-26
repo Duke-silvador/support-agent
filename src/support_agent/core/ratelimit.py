@@ -7,6 +7,7 @@ rather than letting an unlimited agent run up provider costs.
 from __future__ import annotations
 
 import logging
+import re
 from collections.abc import Awaitable
 from dataclasses import dataclass
 from typing import Any, cast
@@ -39,6 +40,53 @@ class RateLimitResult:
     used: int
     remaining: int
     reset_seconds: int
+
+
+_PATH_ROOTS = frozenset({"documents", "chat", "approvals", "health"})
+_ID_RE = re.compile(r"^[0-9a-fA-F-]{8,}$")
+
+
+def normalise_path(path: str) -> str:
+    """Bound the cardinality of pre-auth keys: bucket by route, never by raw id."""
+    parts = [part for part in path.split("?", 1)[0].split("/") if part]
+    if not parts:
+        return "/"
+    root = parts[0]
+    if root not in _PATH_ROOTS:
+        return "/other"
+    if (
+        root in {"documents", "approvals"}
+        and len(parts) >= 3
+        and parts[2] in {"review", "dispatch"}
+    ):
+        return f"/{root}/{parts[2]}"
+    if len(parts) >= 2 and _ID_RE.match(parts[1]):
+        return f"/{root}"
+    return f"/{root}"
+
+
+async def check_preauth_rate_limit(
+    client: redis.Redis, *, ip: str, path: str, limit: int, window_seconds: int
+) -> RateLimitResult:
+    """Anonymous IP/route window, evaluated before any credential is parsed."""
+    key = f"rl:preauth:v1:{ip}:{normalise_path(path)}:{window_seconds}"
+    try:
+        pending = cast(
+            Awaitable[Any], client.eval(_LUA, 1, key, str(limit), str(window_seconds * 1000))
+        )
+        used_raw, ttl_raw = cast(list[int], await pending)
+    except (RedisError, OSError) as exc:
+        logger.error("pre-auth limiter unavailable", extra={"error": type(exc).__name__})
+        raise RateLimitUnavailable("pre-auth limiter unavailable") from exc
+    used, ttl = int(used_raw), int(ttl_raw)
+    reset_seconds = max(1, (ttl + 999) // 1000) if ttl > 0 else window_seconds
+    return RateLimitResult(
+        allowed=used <= limit,
+        limit=limit,
+        used=used,
+        remaining=max(0, limit - used),
+        reset_seconds=reset_seconds,
+    )
 
 
 async def check_rate_limit(

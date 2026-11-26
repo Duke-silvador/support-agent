@@ -47,6 +47,14 @@ class DocumentResponse(BaseModel):
     created_at: datetime
     owner_id: str
     visibility: Literal["private", "public"]
+    status: Literal["active", "quarantined", "rejected"] = "active"
+
+
+class DocumentReview(BaseModel):
+    # Identity comes from the authenticated caller, never from the body.
+    model_config = ConfigDict(extra="forbid")
+
+    decision: Literal["approve", "reject"]
 
 
 class ChatRequest(BaseModel):

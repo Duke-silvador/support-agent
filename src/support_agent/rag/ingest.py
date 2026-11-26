@@ -21,7 +21,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from support_agent.core.config import Settings
 from support_agent.core.security import scan_for_injection
-from support_agent.db.models import Chunk, Document
+from support_agent.db.models import Chunk, Document, DocumentStatus
 from support_agent.providers.base import EmbeddingProvider
 from support_agent.rag.chunker import chunk_text
 
@@ -67,6 +67,12 @@ class IngestResult:
     created_at: datetime
     owner_id: str
     visibility: Visibility
+    status: str
+
+
+def document_status_for_flags(flags: object) -> str:
+    """Flagged text is never searchable until an operator clears it."""
+    return DocumentStatus.QUARANTINED if flags else DocumentStatus.ACTIVE
 
 
 async def ingest_document(
@@ -148,6 +154,7 @@ async def ingest_document(
         injection_flags=flags,
         owner_id=owner_id,
         visibility=visibility,
+        status=document_status_for_flags(flags),
     )
     document.chunks = [
         Chunk(
@@ -196,6 +203,7 @@ async def ingest_document(
         created_at=document.created_at,
         owner_id=document.owner_id,
         visibility=visibility,
+        status=document.status,
     )
 
 
@@ -220,6 +228,7 @@ async def _duplicate_result(session: AsyncSession, document: Document) -> Ingest
         created_at=document.created_at,
         owner_id=document.owner_id,
         visibility="public" if document.visibility == "public" else "private",
+        status=str(document.status or DocumentStatus.ACTIVE),
     )
 
 

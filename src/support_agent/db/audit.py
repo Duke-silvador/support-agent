@@ -31,9 +31,15 @@ def _salt(settings: Settings | None) -> str:
     return secret.get_secret_value() if secret is not None else ""
 
 
-def actor_sub_hash(actor_sub: str, *, salt: str = "") -> str:
-    """Truncated SHA-256 of a peppered subject. Never returns the raw subject."""
-    return hashlib.sha256(f"{salt}:{actor_sub}".encode()).hexdigest()[:HASH_HEX_LEN]
+def actor_sub_hash(actor_sub: str, *, salt: str | None = None) -> str:
+    """Truncated SHA-256 of a peppered subject. Never returns the raw subject.
+
+    When ``salt`` is omitted the configured ``AUDIT_HASH_SALT`` is used, so a
+    caller comparing against a stored row gets the same digest as ``record_audit``.
+    Pass an explicit empty string only for an intentionally unsalted legacy hash.
+    """
+    effective_salt = _salt(None) if salt is None else salt
+    return hashlib.sha256(f"{effective_salt}:{actor_sub}".encode()).hexdigest()[:HASH_HEX_LEN]
 
 
 def current_trace_id() -> str | None:
@@ -78,6 +84,10 @@ def _context(method: str, path: str) -> tuple[str, str] | None:
             return "document.delete", "document"
         if method == "GET" and len(parts) == 2:
             return "document.read", "document"
+        if method == "POST" and len(parts) == 3 and parts[2] == "review":
+            # A denial is a different event from a recorded review decision, so
+            # the two never collapse into one action when auditing a review.
+            return "document.review_denied", "document"
         return None
     if parts[:1] == ["approvals"]:
         if method == "POST" and len(parts) == 2:

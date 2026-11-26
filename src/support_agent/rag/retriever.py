@@ -10,7 +10,7 @@ from sqlalchemy import or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from support_agent.core.telemetry import get_tracer
-from support_agent.db.models import Chunk, Document
+from support_agent.db.models import Chunk, Document, DocumentStatus
 from support_agent.providers.base import EmbeddingProvider
 
 logger = logging.getLogger(__name__)
@@ -59,6 +59,8 @@ async def search_documents(
             select(Chunk, Document.filename, distance)
             .join(Document, Chunk.document_id == Document.id)
             .where(or_(Document.visibility == "public", Document.owner_id == viewer_id))
+            # Quarantined/rejected documents are invisible even to their owner.
+            .where(Document.status == DocumentStatus.ACTIVE)
             .where(Chunk.embedding.cosine_distance(query_vector) <= 1.0 - min_score)
             .order_by(distance)
             .limit(top_k)

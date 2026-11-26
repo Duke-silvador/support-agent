@@ -32,6 +32,12 @@ class Base(DeclarativeBase):
     pass
 
 
+class DocumentStatus:
+    ACTIVE = "active"
+    QUARANTINED = "quarantined"
+    REJECTED = "rejected"
+
+
 class Document(Base):
     __tablename__ = "documents"
 
@@ -50,6 +56,11 @@ class Document(Base):
     injection_flags: Mapped[list[str]] = mapped_column(
         JSONB, nullable=False, server_default=text("'[]'::jsonb")
     )
+    # Flagged uploads start quarantined: retrieval only returns `active` rows.
+    # Only an operator may change this via POST /documents/{id}/review.
+    status: Mapped[str] = mapped_column(
+        String(16), nullable=False, server_default=DocumentStatus.ACTIVE
+    )
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=func.now()
     )
@@ -64,6 +75,9 @@ class Document(Base):
     __table_args__ = (
         CheckConstraint("size_bytes > 0", name="ck_documents_size_positive"),
         CheckConstraint("visibility IN ('private', 'public')", name="ck_documents_visibility"),
+        CheckConstraint(
+            "status IN ('active', 'quarantined', 'rejected')", name="ck_documents_status"
+        ),
         # Identical bytes may exist once per owner; another owner's private copy
         # must not turn an upload into a metadata leak.
         UniqueConstraint("owner_id", "content_sha256", name="uq_documents_owner_content_sha256"),

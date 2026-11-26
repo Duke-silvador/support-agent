@@ -32,10 +32,18 @@ def normalise_question(question: str) -> str:
 
 
 async def corpus_version(session: AsyncSession) -> str:
-    row = await session.execute(select(func.count(Document.id), func.max(Document.created_at)))
-    count, newest = row.one()
+    # A review changes visibility without changing the count or created_at, so
+    # include held (quarantined/rejected) documents in the version too.
+    row = await session.execute(
+        select(
+            func.count(Document.id),
+            func.max(Document.created_at),
+            func.count(Document.id).filter(Document.status != "active"),
+        )
+    )
+    count, newest, held = row.one()
     stamp = newest.isoformat() if newest is not None else "empty"
-    return f"{count}:{stamp}"
+    return f"{count}:{stamp}:{int(held)}"
 
 
 def build_cache_key(

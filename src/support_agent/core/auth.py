@@ -25,6 +25,7 @@ Error mapping is deliberate:
 from __future__ import annotations
 
 import asyncio
+import logging
 import threading
 from collections.abc import Callable
 from typing import Any
@@ -41,6 +42,9 @@ from jwt.exceptions import (
 )
 
 from support_agent.core.config import Settings
+from support_agent.core.redis import get_redis
+
+logger = logging.getLogger(__name__)
 
 # RS*/ES* only: never HS* (a public key would become a shared secret) and never
 # `none`.
@@ -100,6 +104,8 @@ class OIDCVerifier:
         algorithms: tuple[str, ...] = ALLOWED_ALGORITHMS,
         jwks_uri_resolver: JWKSResolver = discover_jwks_uri,
         jwks_client_factory: Callable[..., Any] = PyJWKClient,
+        negative_cache: Any | None = None,
+        negative_cache_ttl_seconds: int = 30,
     ) -> None:
         if not issuer.strip():
             raise ValueError("OIDC issuer is required")
@@ -114,6 +120,8 @@ class OIDCVerifier:
         self._jwks_uri_resolver = jwks_uri_resolver
         self._jwks_client_factory = jwks_client_factory
         self._jwks_lock = threading.Lock()
+        self._negative_cache = negative_cache
+        self._negative_cache_ttl = negative_cache_ttl_seconds
 
     @classmethod
     def from_settings(cls, settings: Settings) -> OIDCVerifier:
@@ -122,7 +130,33 @@ class OIDCVerifier:
             audience=settings.oidc_audience,
             jwks_uri=settings.jwks_uri,
             leeway_seconds=settings.oidc_leeway_seconds,
+            negative_cache=get_redis(),
+            negative_cache_ttl_seconds=settings.unknown_kid_cache_seconds,
         )
+
+    def _negative_key(self, kid: str) -> str:
+        return f"oidc:unknown-kid:{self.issuer}:{kid[:128]}"
+
+    async def _kid_is_negative(self, kid: str) -> bool:
+        """A cached unknown kid is a 401, not another JWKS refresh."""
+        if self._negative_cache is None:
+            return False
+        try:
+            return bool(await self._negative_cache.get(self._negative_key(kid)))
+        except Exception:
+            # An unavailable cache must never turn a valid login into an outage.
+            logger.warning("negative kid cache read failed", exc_info=True)
+            return False
+
+    async def _remember_unknown_kid(self, kid: str) -> None:
+        if self._negative_cache is None:
+            return
+        try:
+            await self._negative_cache.set(
+                self._negative_key(kid), "1", ex=self._negative_cache_ttl
+            )
+        except Exception:
+            logger.warning("negative kid cache write failed", exc_info=True)
 
     def _client(self) -> Any:
         """Build the JWKS client on first use (discovery needs a network call)."""
@@ -136,21 +170,33 @@ class OIDCVerifier:
                 )
         return self._jwks_client
 
-    def _signing_key(self, token: str) -> Any:
+    async def _signing_key(self, token: str) -> Any:
         # A header without `kid` (for example `alg=none`) can never be a key
         # rotation: treat it as a client error instead of an outage.
         try:
-            header = jwt.get_unverified_header(token)
+            header = await asyncio.to_thread(jwt.get_unverified_header, token)
         except PyJWTError as exc:
             raise TokenError("malformed token header") from exc
-        if not header.get("kid"):
+        kid = header.get("kid")
+        if not kid:
             raise TokenError("token header has no key id")
-        return self._client().get_signing_key_from_jwt(token)
+        kid = str(kid)
+        if await self._kid_is_negative(kid):
+            raise TokenError("unknown key id")
+        client = await asyncio.to_thread(self._client)
+        try:
+            return await asyncio.to_thread(client.get_signing_key_from_jwt, token)
+        except (PyJWKClientError, PyJWKError, PyJWKSetError) as exc:
+            # Only a genuinely unknown kid is cached: an unreachable JWKS must
+            # stay retryable and must not be remembered as a bad token.
+            if "kid" in str(exc).lower():
+                await self._remember_unknown_kid(kid)
+            raise
 
     async def verify(self, token: str) -> dict[str, Any]:
         """Return validated claims or raise ``TokenError``/``IdentityProviderUnavailable``."""
         try:
-            signing_key = await asyncio.to_thread(self._signing_key, token)
+            signing_key = await self._signing_key(token)
         except (TokenError, IdentityProviderUnavailable):
             raise
         except (PyJWKClientConnectionError, OSError) as exc:

@@ -10,6 +10,9 @@ import asyncio
 import contextlib
 import logging
 import signal
+import tempfile
+import time
+from pathlib import Path
 
 from support_agent.agents.outbox import process_outbox
 from support_agent.core.config import get_settings
@@ -19,6 +22,29 @@ from support_agent.core.telemetry import configure_worker_telemetry, shutdown_te
 from support_agent.db.session import dispose_engine, get_session_factory
 
 logger = logging.getLogger(__name__)
+
+# The worker exposes no HTTP port; Compose checks this file instead of the
+# runtime image's API healthcheck.
+HEARTBEAT_PATH = Path(tempfile.gettempdir()) / "support-agent-worker-heartbeat"
+
+
+def write_heartbeat(path: Path = HEARTBEAT_PATH, *, now: float | None = None) -> float:
+    """Record a monotonic wall-clock timestamp, atomically for the reader."""
+    stamp = now if now is not None else time.time()
+    temporary = path.with_suffix(path.suffix + ".tmp")
+    temporary.write_text(str(stamp))
+    temporary.replace(path)
+    return stamp
+
+
+def heartbeat_is_fresh(
+    path: Path = HEARTBEAT_PATH, *, now: float | None = None, max_age_seconds: int = 15
+) -> bool:
+    try:
+        stamp = float(path.read_text().strip())
+    except (OSError, ValueError):
+        return False
+    return (now if now is not None else time.time()) - stamp <= max_age_seconds
 
 
 async def run_once() -> int:
@@ -31,6 +57,10 @@ async def run_forever(stop: asyncio.Event) -> None:
     settings = get_settings()
     logger.info("outbox worker started", extra={"poll_seconds": settings.outbox_poll_seconds})
     while not stop.is_set():
+        try:
+            write_heartbeat()
+        except OSError:
+            logger.warning("worker heartbeat write failed", exc_info=True)
         try:
             processed = await run_once()
             if processed:

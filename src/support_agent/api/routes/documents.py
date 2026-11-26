@@ -12,20 +12,23 @@
 from __future__ import annotations
 
 import logging
-from typing import Annotated, Literal
+from datetime import UTC, datetime
+from typing import Annotated, Literal, cast
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Response, UploadFile, status
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from support_agent.api.deps import enforce_rate_limit, is_operator
-from support_agent.api.schemas import DocumentResponse
+from support_agent.api.deps import enforce_daily_budget, enforce_rate_limit, is_operator
+from support_agent.api.schemas import DocumentResponse, DocumentReview
+from support_agent.core.budget import BudgetResult, consume_budget
 from support_agent.core.config import Settings, get_settings
 from support_agent.core.identity import Identity, get_identity
 from support_agent.core.ratelimit import RateLimitResult
+from support_agent.core.redis import get_redis
 from support_agent.db.audit import record_audit
-from support_agent.db.models import Chunk, Document
+from support_agent.db.models import Chunk, Document, DocumentStatus
 from support_agent.db.session import get_session
 from support_agent.providers.factory import get_embedding_provider
 from support_agent.rag.ingest import DocumentRejected, EmbeddingUnavailable, ingest_document
@@ -34,6 +37,7 @@ logger = logging.getLogger(__name__)
 router = APIRouter(tags=["documents"])
 
 Visibility = Literal["private", "public"]
+Status = Literal["active", "quarantined", "rejected"]
 
 
 @router.post(
@@ -56,6 +60,7 @@ async def upload_document(
     settings: Annotated[Settings, Depends(get_settings)],
     identity: Annotated[Identity, Depends(get_identity)],
     _rate: Annotated[RateLimitResult, Depends(enforce_rate_limit)],
+    _budget: Annotated[BudgetResult, Depends(enforce_daily_budget)],
     visibility: Annotated[Visibility, Form()] = "private",
 ) -> DocumentResponse:
     if visibility == "public" and not is_operator(identity.user_id, settings, identity.roles):
@@ -101,6 +106,13 @@ async def upload_document(
         resource_id=str(result.document_id),
         outcome="ok",
     )
+    if not result.duplicate:
+        await consume_budget(
+            get_redis(),
+            user_id=identity.user_id,
+            day=datetime.now(tz=UTC).date().isoformat(),
+            embeddings=result.chunk_count,
+        )
     await session.commit()
 
     logger.info(
@@ -124,6 +136,7 @@ async def upload_document(
         created_at=result.created_at,
         owner_id=result.owner_id,
         visibility=result.visibility,
+        status=result.status,
     )
 
 
@@ -224,6 +237,64 @@ def _as_uuid(value: str) -> UUID:
         ) from exc
 
 
+@router.post(
+    "/documents/{document_id}/review",
+    response_model=DocumentResponse,
+    responses={
+        403: {"description": "Only an operator may review a flagged document"},
+        404: {"description": "Unknown document or not visible to the caller"},
+        409: {"description": "Document is not quarantined"},
+    },
+)
+async def review_document(
+    document_id: str,
+    decision: DocumentReview,
+    session: Annotated[AsyncSession, Depends(get_session)],
+    settings: Annotated[Settings, Depends(get_settings)],
+    identity: Annotated[Identity, Depends(get_identity)],
+    _rate: Annotated[RateLimitResult, Depends(enforce_rate_limit)],
+) -> DocumentResponse:
+    """Operator-only gate for flagged documents; owner alone cannot clear it."""
+    document = await _visible_document(session, document_id, identity, settings)
+    operator = is_operator(identity.user_id, settings, identity.roles)
+    if not operator:
+        # A stranger must not learn whether the id exists; an owner who is not
+        # an operator learns only that they lack the privilege.
+        if document.owner_id != identity.user_id:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="document not found")
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="only an operator may review a quarantined document",
+        )
+    if document.status != DocumentStatus.QUARANTINED:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=f"document is {document.status}, not quarantined",
+        )
+
+    document.status = (
+        DocumentStatus.ACTIVE if decision.decision == "approve" else DocumentStatus.REJECTED
+    )
+    outcome = "approved" if decision.decision == "approve" else "rejected"
+    await record_audit(
+        session,
+        actor_sub=identity.user_id,
+        action="document.review",
+        resource_type="document",
+        resource_id=str(document.id),
+        outcome=outcome,
+    )
+    await session.commit()
+    logger.info(
+        "document review decided",
+        extra={"document_id": str(document.id), "outcome": outcome, "by": identity.user_id},
+    )
+    count = await session.scalar(
+        select(func.count()).select_from(Chunk).where(Chunk.document_id == document.id)
+    )
+    return _to_response(document, chunk_count=int(count or 0), duplicate=False)
+
+
 def _to_response(document: Document, *, chunk_count: int, duplicate: bool) -> DocumentResponse:
     return DocumentResponse(
         document_id=document.id,
@@ -235,4 +306,5 @@ def _to_response(document: Document, *, chunk_count: int, duplicate: bool) -> Do
         created_at=document.created_at,
         owner_id=document.owner_id,
         visibility="public" if document.visibility == "public" else "private",
+        status=cast(Status, document.status),
     )

@@ -10,7 +10,7 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 
 LLMProviderName = Literal["fake", "openai", "anthropic"]
 EmbeddingProviderName = Literal["fake", "openai"]
-Environment = Literal["local", "test", "prod"]
+Environment = Literal["local", "test", "staging", "prod"]
 
 
 class Settings(BaseSettings):
@@ -72,13 +72,22 @@ class Settings(BaseSettings):
     # explicit local-dev flag may open it. Prod refuses to boot without it.
     operator_ids: str = ""
     allow_anon_operators: bool = False
-    # Optional pepper for the truncated SHA-256 actor hash in audit_events.
-    # Never a raw subject; set it by secret manager in production.
+    # Pepper for the truncated SHA-256 actor hash in audit_events. Never a raw
+    # subject. Mandatory outside `local`: prod/staging refuse to boot without it.
     audit_hash_salt: SecretStr | None = None
 
     # --- request limits ----------------------------------------------------
     rate_limit_requests: int = Field(default=20, ge=1, le=10_000)
     rate_limit_window_seconds: int = Field(default=60, ge=1, le=3600)
+    # Runs before identity resolution: an anonymous caller can still exhaust a
+    # per-IP/per-route window and force JWKS/signature work.
+    pre_auth_requests: int = Field(default=120, ge=1, le=10_000)
+    pre_auth_window_seconds: int = Field(default=60, ge=1, le=3600)
+    # Unknown `kid`s are remembered briefly so a flood cannot refresh JWKS.
+    unknown_kid_cache_seconds: int = Field(default=30, ge=1, le=300)
+    # Daily, UTC-bounded spend caps per verified subject.
+    daily_token_budget: int = Field(default=200_000, ge=1)
+    daily_embedding_budget: int = Field(default=10_000, ge=1)
     cache_ttl_seconds: int = Field(default=3600, ge=0, le=86_400)
     max_question_chars: int = Field(default=2000, ge=1, le=20_000)
     max_upload_bytes: int = Field(default=5 * 1024 * 1024, ge=1024)
@@ -155,6 +164,12 @@ class Settings(BaseSettings):
     @property
     def migration_database_url(self) -> str:
         return self.migrate_database_url or self.database_url
+
+    @model_validator(mode="after")
+    def _check_audit_salt(self) -> Settings:
+        if self.environment != "local" and not _present(self.audit_hash_salt):
+            raise ValueError("AUDIT_HASH_SALT is required when ENVIRONMENT is not local")
+        return self
 
     @model_validator(mode="after")
     def _check_identity(self) -> Settings:

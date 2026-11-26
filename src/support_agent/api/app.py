@@ -7,7 +7,7 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI, HTTPException, Request, Response
 from fastapi.exception_handlers import http_exception_handler
 
-from support_agent.api.middleware import BodySizeLimitMiddleware
+from support_agent.api.middleware import BodySizeLimitMiddleware, PreAuthRateLimitMiddleware
 from support_agent.api.routes import approvals, chat, documents, health
 from support_agent.core.config import get_settings
 from support_agent.core.identity import reset_verifiers
@@ -44,9 +44,8 @@ def create_app() -> FastAPI:
             "Local demo only — set AUTH_MODE=oidc before exposing this port.",
             settings.auth_mode,
         )
-    salt = settings.audit_hash_salt
-    if settings.environment == "prod" and (salt is None or not salt.get_secret_value()):
-        logger.warning("AUDIT_HASH_SALT is unset: audit actor hashes are unsalted in prod.")
+    # Settings refuses to boot outside `local` without AUDIT_HASH_SALT; no
+    # unsalted audit actor hashes can be written by a running prod/staging app.
     app = FastAPI(
         title="Support Agent",
         version="0.1.0",
@@ -65,6 +64,9 @@ def create_app() -> FastAPI:
         upload_max_bytes=settings.max_upload_bytes + 64 * 1024,
         json_max_bytes=settings.max_json_bytes,
     )
+    # Outermost: no credential is parsed, and no body is fully read, until the
+    # anonymous IP/route window has been charged.
+    app.add_middleware(PreAuthRateLimitMiddleware)
 
     @app.exception_handler(HTTPException)
     async def audit_denials(request: Request, exc: HTTPException) -> Response:

@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
+from datetime import UTC, datetime
 from typing import Annotated
 
 from fastapi import Depends, HTTPException, Response, status
 
+from support_agent.core.budget import BudgetExceeded, BudgetResult, BudgetUnavailable, check_budget
 from support_agent.core.config import Settings, get_settings
 from support_agent.core.identity import get_user_id
 from support_agent.core.ratelimit import RateLimitResult, RateLimitUnavailable, check_rate_limit
@@ -69,3 +71,35 @@ async def enforce_rate_limit(
             },
         )
     return result
+
+
+async def enforce_daily_budget(
+    user_id: _USER,
+    settings: _SETTINGS_DEP,
+) -> BudgetResult:
+    """UTC daily token/embedding caps per verified subject. Fails closed."""
+    try:
+        return await check_budget(
+            get_redis(),
+            user_id=user_id,
+            day=datetime.now(tz=UTC).date().isoformat(),
+            token_limit=settings.daily_token_budget,
+            embedding_limit=settings.daily_embedding_budget,
+        )
+    except BudgetExceeded as exc:
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            detail={
+                "error": "daily_budget_exceeded",
+                "reason": exc.reason,
+                "used": exc.used,
+                "limit": exc.limit,
+                "retry_after_seconds": exc.retry_after_seconds,
+            },
+            headers={"Retry-After": str(exc.retry_after_seconds)},
+        ) from exc
+    except BudgetUnavailable as exc:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="daily budget store unavailable; retry shortly",
+        ) from exc
