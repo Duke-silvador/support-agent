@@ -291,13 +291,14 @@ operator accounts.
 | Excessive agency | Exactly two tools. `search_docs` = one parameterised SELECT. `escalate_to_human` = insert a *pending* row. No shell, no HTTP, no writes. Tool arguments are Pydantic-validated; unknown tools are rejected. |
 | Escalation decisions | Operator allowlist (`OPERATOR_IDS`) and/or IdP operator role (`OIDC_OPERATOR_ROLE`), empty = deny; decision identity from the verified caller, never the body; requester cannot self-approve; one-shot decisions (`409`). |
 | Escalation durability | Decision + outbox row commit atomically; a retrying worker dispatches with exponential backoff; unique `approval_id` + stored `ticket_ref` make retries idempotent (no double ticket). |
-| Document isolation (tenant) | Every document has a verified `owner_id` and `private`/`public` visibility. Retrieval, `GET` and `DELETE` filter at the SQL layer (`public OR owner`), unknown ids collapse to `404`, publishing/deleting shared docs requires an operator. The answer cache key includes the viewer, so a cached answer can never cross users. |
-| Database privilege | API and worker connect as `support_app` (DML only, no DDL, no role creation); Alembic uses `support_migrator`, which owns the schema. A leaked app credential cannot alter or drop tables. Migration `0005_app_grants` re-applies table/sequence grants and default privileges on every upgrade (the init script only runs on first volume creation); `audit_events` stays SELECT/INSERT only. |
+| Document isolation (tenant) | Every document has a verified `owner_id` and `private`/`public` visibility. Retrieval, `GET` and `DELETE` filter at the SQL layer (`public OR owner`), unknown ids collapse to `404`, publishing/deleting shared docs requires an operator. The answer cache key includes the viewer, so a cached answer can never cross users. Uploads with injection signals start `quarantined` and are invisible to retrieval even for their owner; only an operator may `POST /documents/{id}/review`, and each decision appends one audit row. |
+| Database privilege | API and worker connect as `support_app` (DML only, no DDL, no role creation); Alembic uses `support_migrator`, which owns the schema. A leaked app credential cannot alter or drop tables. Migrations `0005_app_grants` and `0006_document_status` re-apply table/sequence grants and default privileges on every upgrade (the init script only runs on first volume creation); `audit_events` is append-only for `support_app` (SELECT/INSERT only) — the migrator/owner role still has full rights. |
 | Datastore auth | Postgres requires a password; Redis uses `requirepass` and `maxmemory-policy noeviction` so limiter keys are never silently evicted. |
 | Upload / body DoS | Every body-bearing request is size-capped by a chunked-safe ASGI byte counter before Starlette spools the multipart body or reads the body into memory (`MAX_UPLOAD_BYTES` for `/documents`, `MAX_JSON_BYTES` otherwise, regardless of `Content-Type`); the upload route re-checks the exact payload size and rejects documents needing more than `MAX_CHUNKS_PER_DOCUMENT` embeddings. |
 | PII in telemetry | Spans carry a truncated SHA-256 user hash, not the raw id; the collector redacts prompt/document attributes and the debug exporter is off. |
-| Cost runaway | 20 req/min/user, 4-iteration cap, one search per chat, `max_output_tokens`, answer cache. Rate limiter **fails closed** (503) if Redis is down. |
-| Secrets | Environment only. `.env` is git-ignored; `.env.example` documents every knob with no values. No provider key is logged; the OTel collector deletes `llm.prompt`/`llm.completion` attributes. |
+| Cost runaway | 20 req/min/user after authentication plus a pre-auth per-IP/per-route window (both **fail closed** with 503 if Redis is down), UTC daily token/embedding budgets per verified user (429 with `detail.reason`), a short negative cache for unknown JWT `kid`s, 4-iteration cap, one search per chat, `max_output_tokens`, answer cache. |
+| Secrets | Environment only. `.env` is git-ignored; `.env.example` documents every knob with no values. `AUDIT_HASH_SALT` is mandatory outside `local`; prod/staging refuse to boot without it. No provider key is logged; the OTel collector deletes `llm.prompt`/`llm.completion` attributes. |
+| Worker liveness | The worker exposes no HTTP port; its loop writes a heartbeat file that Compose healthchecks for freshness, so a stuck worker is reported unhealthy. |
 | Transport | TLS terminated at ingress (not in compose; local HTTP only). |
 
 ## Observability
@@ -372,7 +373,7 @@ can change rankings.
 `.github/workflows/ci.yml` (every Action is pinned to a commit SHA; the comment on
 each line is the human-readable tag):
 
-1. **lint + types + audit** — installs from the hashed lockfile, then `ruff check`,
+1. **lint + types + audit** — installs from the hashed lockfiles, then `ruff check`,
    `ruff format --check`, `mypy` (strict), and **blocking** `pip-audit` against both
    `requirements.lock` and `requirements-dev.lock` (`--require-hashes --strict`).
 2. **unit + integration + evals** — Postgres/pgvector + Redis service containers,
@@ -390,8 +391,9 @@ hash-carrying lockfiles:
 |---|---|---|
 | `requirements.lock` | runtime dependencies | runtime/test images |
 | `requirements-dev.lock` | runtime + `[dev]` extras | CI, test image, local dev |
+| `requirements-audit.lock` | CI-only `pip-audit` + its deps | lint job |
 
-Both are installed with `pip install --no-deps --require-hashes`. The Docker build can
+All three are installed with `pip install --no-deps --require-hashes`. The Docker build can
 additionally pass `--only-binary :all:` so an sdist is never unpacked and executed
 during the build. Regenerate after changing `pyproject.toml`:
 
@@ -402,6 +404,9 @@ uv pip compile pyproject.toml --generate-hashes --python-version 3.12 --upgrade 
   -o requirements.lock
 uv pip compile pyproject.toml --extra dev --generate-hashes --python-version 3.12 \
   --upgrade -o requirements-dev.lock
+# CI-only tool lock (see its header for the pinned input):
+uv pip compile <pip-audit input> --generate-hashes --python-version 3.12 \
+  -o requirements-audit.lock
 # or simply:
 make lock
 make audit           # blocking pip-audit (runs in Docker) against both locks
