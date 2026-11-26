@@ -64,6 +64,11 @@ class Document(Base):
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=func.now()
     )
+    # Bumped by every operator review so the answer cache cannot reuse a
+    # revision when opposite decisions restore the same held-document count.
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
 
     chunks: Mapped[list[Chunk]] = relationship(
         back_populates="document",

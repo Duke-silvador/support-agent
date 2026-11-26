@@ -25,6 +25,7 @@ Error mapping is deliberate:
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import logging
 import threading
 from collections.abc import Callable
@@ -135,7 +136,10 @@ class OIDCVerifier:
         )
 
     def _negative_key(self, kid: str) -> str:
-        return f"oidc:unknown-kid:{self.issuer}:{kid[:128]}"
+        # `kid` is attacker-controlled. Hash it to a fixed length so a flood of
+        # unique kids cannot inflate Redis key cardinality (noeviction policy).
+        digest = hashlib.sha256(f"{self.issuer}:{kid}".encode()).hexdigest()[:32]
+        return f"oidc:unknown-kid:{digest}"
 
     async def _kid_is_negative(self, kid: str) -> bool:
         """A cached unknown kid is a 401, not another JWKS refresh."""

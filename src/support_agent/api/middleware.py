@@ -25,9 +25,9 @@ from support_agent.core.redis import get_redis
 _UPLOAD_PATH = "/documents"
 _BODY_METHODS = frozenset({"POST", "PUT", "PATCH"})
 _DOCS_PATHS = frozenset({"/docs", "/openapi.json", "/redoc"})
-# Liveness/readiness are cheap, opaque probes used by orchestrators; an
-# anonymous flood must not make a healthy pod look unhealthy (or vice versa).
-_HEALTH_PREFIX = "/health"
+# Only the cheap, opaque orchestrator probes are exempt. `/health/details` is
+# authenticated and must still be charged by the pre-auth limiter.
+_EXEMPT_HEALTH = frozenset({"/health/live", "/health/ready"})
 
 
 class PreAuthRateLimitMiddleware:
@@ -43,12 +43,7 @@ class PreAuthRateLimitMiddleware:
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         path = cast(str, scope.get("path", "/"))
-        if (
-            scope["type"] != "http"
-            or path in _DOCS_PATHS
-            or path == _HEALTH_PREFIX
-            or path.startswith(f"{_HEALTH_PREFIX}/")
-        ):
+        if scope["type"] != "http" or path in _DOCS_PATHS or path in _EXEMPT_HEALTH:
             await self.app(scope, receive, send)
             return
         settings = self._settings or get_settings()

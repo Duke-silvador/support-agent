@@ -1,8 +1,8 @@
 """Answer cache for repeated questions.
 
 Key includes the normalised question, the provider/model pair and a coarse
-``corpus_version`` (document count + newest document timestamp), so adding a
-document invalidates old answers without scanning the table.
+``corpus_version`` (document count, newest creation and newest modification), so
+adding a document or reviewing one invalidates old answers without a table scan.
 
 Cache is an optimisation only: Redis failures are logged and treated as misses.
 Answers that request a human approval are never cached.
@@ -32,18 +32,20 @@ def normalise_question(question: str) -> str:
 
 
 async def corpus_version(session: AsyncSession) -> str:
-    # A review changes visibility without changing the count or created_at, so
-    # include held (quarantined/rejected) documents in the version too.
+    # A review changes membership without changing the count or created_at.
+    # `max(updated_at)` advances monotonically on every decision: held-count
+    # alone can return to the same value after opposite reviews.
     row = await session.execute(
         select(
             func.count(Document.id),
             func.max(Document.created_at),
-            func.count(Document.id).filter(Document.status != "active"),
+            func.max(Document.updated_at),
         )
     )
-    count, newest, held = row.one()
-    stamp = newest.isoformat() if newest is not None else "empty"
-    return f"{count}:{stamp}:{int(held)}"
+    count, newest, modified = row.one()
+    created_stamp = newest.isoformat() if newest is not None else "empty"
+    modified_stamp = modified.isoformat() if modified is not None else "empty"
+    return f"{count}:{created_stamp}:{modified_stamp}"
 
 
 def build_cache_key(

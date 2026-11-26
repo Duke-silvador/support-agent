@@ -33,6 +33,9 @@ def _quoted_role(role: str, variable: str) -> str:
 
 def upgrade() -> None:
     op.execute("ALTER TABLE documents ADD COLUMN status VARCHAR(16) NOT NULL DEFAULT 'active'")
+    # Rows uploaded before this release already carry injection signals: they
+    # must not become searchable just because the column defaults to active.
+    op.execute("UPDATE documents SET status = 'quarantined' WHERE injection_flags <> '[]'::jsonb")
     op.execute(
         "ALTER TABLE documents ADD CONSTRAINT ck_documents_status "
         "CHECK (status IN ('active', 'quarantined', 'rejected'))"

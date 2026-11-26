@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+from contextlib import suppress
 from typing import Any
 
 import redis.asyncio as redis
@@ -36,7 +37,15 @@ async def ping_redis(budget_seconds: float = 2.0) -> bool:
 
 
 async def close_redis() -> None:
+    """Drop the cached client, tolerating sockets owned by a dead loop.
+
+    pytest-asyncio gives each test a fresh loop; a pooled connection from the
+    previous one cannot be closed gracefully (``call_soon`` on a closed loop).
+    The reference is discarded either way so the next test gets a fresh client.
+    """
     global _client
-    if _client is not None:
-        await _client.aclose()
-    _client = None
+    client, _client = _client, None
+    if client is not None:
+        # A closed loop or a vanished socket is safe to ignore at shutdown.
+        with suppress(RuntimeError, OSError):
+            await client.aclose()

@@ -91,6 +91,8 @@ def _context(method: str, path: str) -> tuple[str, str] | None:
         return None
     if parts[:1] == ["approvals"]:
         if method == "POST" and len(parts) == 2:
+            # A denied attempt is a generic decision attempt; successful
+            # decisions are recorded separately as approve/reject.
             return "approval.decide", "approval"
         if method == "POST" and len(parts) == 3 and parts[2] == "dispatch":
             return "approval.dispatch", "approval"
@@ -114,7 +116,11 @@ def _resource_id(path: str) -> str | None:
 
 
 async def record_denial(request: Request, exc: HTTPException) -> None:
-    """Record 401/403 denials on audited document and approval paths."""
+    """Record 401/403 denials on audited document and approval paths.
+
+    404 is intentionally not audited: it collapses "unknown" and "not visible"
+    to prevent resource enumeration, so there is no confirmed target to record.
+    """
     if exc.status_code not in (401, 403):
         return
     context = _context(request.method.upper(), request.url.path)
