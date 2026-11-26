@@ -18,6 +18,8 @@ os.environ["ALLOW_ANON_OPERATORS"] = "false"
 # Tests exercise the deterministic local identity stub. OIDC is covered by unit
 # tests that construct a verifier directly, so no JWKS endpoint is needed here.
 os.environ["AUTH_MODE"] = "header"
+# Required outside `local`; tests construct Settings for prod/staging too.
+os.environ["AUDIT_HASH_SALT"] = "test-only-audit-salt"
 # Keep retries fast in tests (the integration suite drives the worker inline).
 os.environ["OUTBOX_POLL_SECONDS"] = "0.05"
 os.environ["OUTBOX_BASE_BACKOFF_SECONDS"] = "0.05"
