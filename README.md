@@ -14,6 +14,12 @@
 
 Documentation: [Architecture](docs/ARCHITECTURE.md) · [Threat model](docs/THREAT_MODEL.md) · [Security policy](SECURITY.md) · [Evals](docs/EVALS.md) · [Full security review](docs/SECURITY_REVIEW.md).
 
+### Screenshots
+
+* ![OpenAPI docs](docs/images/docs.PNG) — Interactive OpenAPI documentation for the REST API.
+* ![Chat answer with citations](docs/images/chat.PNG) — A grounded answer with verified citations.
+* ![OpenTelemetry trace in Jaeger](docs/images/trace.PNG) — An LLM/tool call trace in Jaeger.
+
 > ## ⚠️ Demo/testing only — not production-ready
 >
 > This repository is a reference implementation used for evaluation. It ships
