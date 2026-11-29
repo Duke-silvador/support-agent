@@ -331,9 +331,7 @@ contains its `trace_id` so support can jump straight to the trace.
 
 ## Screenshots
 
-[`docs/images/`](docs/images/) is a placeholder directory for future captures (for
-example a Jaeger trace and the OpenAPI docs). No screenshots are committed yet;
-add real captures there before embedding them in this README.
+[`docs/images/`](docs/images/) contains screenshots of the running system.
 
 ## Tests and evals
 
