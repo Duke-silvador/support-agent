@@ -84,7 +84,7 @@ jobs:
       REDIS_URL: redis://localhost:6379/0
       LLM_PROVIDER: fake
       EMBEDDING_PROVIDER: fake
-      EMBEDDING_DIM: "1536"
+      EMBEDDING_DIMENSIONS: "1536"
       OTEL_ENABLED: "false"
       LOG_LEVEL: WARNING
       POSTGRES_USER: support

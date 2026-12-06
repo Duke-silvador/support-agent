@@ -1,5 +1,5 @@
 # .env.example: OPENAI_API_KEY= / ANTHROPIC_API_KEY= are intentionally empty placeholders.
-.env.example:generic-api-key:49
+.env.example:generic-api-key:50
 
 # Commit ac7a969: scripts/verify_oidc.py:198 contained a forged `alg=none` JWT
 # test literal (not a real credential). It was replaced with a token generated

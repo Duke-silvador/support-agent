@@ -94,6 +94,30 @@ docker compose up -d
 but **not** embeddings, so `LLM_PROVIDER=anthropic` must be paired with
 `EMBEDDING_PROVIDER=openai` (or `fake`).
 
+### Google Gemini (free tier)
+
+Both providers can point at any OpenAI-compatible endpoint. Google Gemini exposes one
+at `https://generativelanguage.googleapis.com/v1beta/openai/`, so no extra SDK is
+needed:
+
+```bash
+LLM_PROVIDER=openai
+LLM_MODEL=gemini-4-hydrogen
+LLM_BASE_URL=https://generativelanguage.googleapis.com/v1beta/openai/
+LLM_API_KEY=...                     # Gemini API key
+EMBEDDING_PROVIDER=openai
+EMBEDDING_MODEL=gemini-embedding-001
+EMBEDDING_BASE_URL=https://generativelanguage.googleapis.com/v1beta/openai/
+EMBEDDING_API_KEY=...               # same Gemini API key
+EMBEDDING_DIMENSIONS=1536           # must match the pgvector column
+```
+
+When the `LLM_*`/`EMBEDDING_*` overrides are unset, the clients fall back to
+`OPENAI_API_KEY` and the default OpenAI endpoint. Upstream 429/5xx responses are
+retried with bounded exponential backoff; `dimensions` is sent only when
+`EMBEDDING_DIMENSIONS` is configured, and every returned vector is length-checked
+before storage.
+
 ## API
 
 All endpoints except `/health/live` and `/health/ready` require an authenticated identity (see below).
@@ -457,8 +481,8 @@ deploy/          otel-collector config, postgres init, Keycloak realm
 
 * Migrations run as a one-shot `migrate` service before the app starts; the app never
   migrates itself.
-* `EMBEDDING_DIM` is baked into the vector column. Changing it needs a new migration
-  and a re-index.
+* `EMBEDDING_DIMENSIONS` is baked into the vector column. Changing it needs a new
+  migration and a re-index. `EMBEDDING_DIM` is still accepted as a legacy alias.
 * HNSW params (`m=16`, `ef_construction=64`) are pgvector defaults for tens of
   thousands of chunks; tune with real data.
 * Escalation is intentionally a stub (`agents/escalation.py` logs a ticket reference).
