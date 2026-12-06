@@ -18,6 +18,14 @@ from typing import Any, Literal, Protocol, runtime_checkable
 Role = Literal["system", "user", "assistant", "tool"]
 
 
+class ProviderUnavailable(RuntimeError):
+    """Upstream model provider failed after retries.
+
+    The message is deliberately generic: it never contains API keys, request
+    bodies or response payloads, so it is safe to log and to return as HTTP 502.
+    """
+
+
 @dataclass(frozen=True, slots=True)
 class ChatMessage:
     role: Role

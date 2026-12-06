@@ -23,7 +23,7 @@ logger = logging.getLogger(__name__)
 @asynccontextmanager
 async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     # Fail fast on a dimension mismatch instead of on the first upload.
-    await verify_embedding_dimension(get_settings().embedding_dim)
+    await verify_embedding_dimension(get_settings().embedding_dimensions)
     try:
         yield
     finally:

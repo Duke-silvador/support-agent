@@ -5,7 +5,7 @@ from __future__ import annotations
 from functools import lru_cache
 from typing import Literal
 
-from pydantic import Field, SecretStr, model_validator
+from pydantic import AliasChoices, Field, SecretStr, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 LLMProviderName = Literal["fake", "openai", "anthropic"]
@@ -27,6 +27,9 @@ class Settings(BaseSettings):
         env_file_encoding="utf-8",
         extra="ignore",
         case_sensitive=False,
+        # With `validation_alias`, this also accepts the field name as an init
+        # kwarg (tests) while env vars go through AliasChoices.
+        populate_by_name=True,
     )
 
     app_name: str = "support-agent"
@@ -61,7 +64,21 @@ class Settings(BaseSettings):
     embedding_provider: EmbeddingProviderName = "fake"
     llm_model: str = "gpt-4o-mini"
     embedding_model: str = "text-embedding-3-small"
-    embedding_dim: int = Field(default=1536, ge=64, le=2000)
+    # Output dimension for embeddings. Both OpenAI and Gemini's OpenAI-compatible
+    # endpoint accept `dimensions`; it must match the migrated pgvector column.
+    # EMBEDDING_DIM remains a legacy alias so existing deployments keep working.
+    embedding_dimensions: int = Field(
+        default=1536,
+        ge=64,
+        le=3072,
+        validation_alias=AliasChoices("EMBEDDING_DIMENSIONS", "EMBEDDING_DIM"),
+    )
+    # Optional OpenAI-compatible overrides (e.g. Google Gemini). When unset the
+    # clients keep using OPENAI_API_KEY and the SDK's default OpenAI base URL.
+    llm_base_url: str | None = None
+    llm_api_key: SecretStr | None = None
+    embedding_base_url: str | None = None
+    embedding_api_key: SecretStr | None = None
     openai_api_key: SecretStr | None = None
     anthropic_api_key: SecretStr | None = None
     provider_timeout_seconds: float = Field(default=30.0, gt=0, le=120)
@@ -128,14 +145,45 @@ class Settings(BaseSettings):
             raise ValueError("CHUNK_OVERLAP_CHARS must be smaller than CHUNK_SIZE_CHARS")
         return self
 
+    @field_validator("llm_base_url", "embedding_base_url", mode="before")
+    @classmethod
+    def _blank_base_urls_are_unset(cls, value: object) -> object:
+        # Compose forwards optional variables as empty strings; treat those as
+        # "not configured" so the SDK keeps its default OpenAI endpoint.
+        if isinstance(value, str):
+            return value.strip() or None
+        return value
+
+    @field_validator(
+        "llm_api_key",
+        "embedding_api_key",
+        "openai_api_key",
+        "anthropic_api_key",
+        mode="before",
+    )
+    @classmethod
+    def _blank_secrets_are_unset(cls, value: object) -> object:
+        # Empty `KEY=` lines in .env/compose mean "no key", not an empty secret.
+        if isinstance(value, SecretStr):
+            return value if value.get_secret_value().strip() else None
+        if isinstance(value, str):
+            return value.strip() or None
+        return value
+
     @model_validator(mode="after")
     def _check_provider_credentials(self) -> Settings:
-        if self.llm_provider == "openai" and not _present(self.openai_api_key):
-            raise ValueError("OPENAI_API_KEY is required when LLM_PROVIDER=openai")
+        if self.llm_provider == "openai" and not (
+            _present(self.llm_api_key) or _present(self.openai_api_key)
+        ):
+            raise ValueError("LLM_API_KEY or OPENAI_API_KEY is required when LLM_PROVIDER=openai")
         if self.llm_provider == "anthropic" and not _present(self.anthropic_api_key):
             raise ValueError("ANTHROPIC_API_KEY is required when LLM_PROVIDER=anthropic")
-        if self.embedding_provider == "openai" and not _present(self.openai_api_key):
-            raise ValueError("OPENAI_API_KEY is required when EMBEDDING_PROVIDER=openai")
+        if self.embedding_provider == "openai" and not (
+            _present(self.embedding_api_key) or _present(self.openai_api_key)
+        ):
+            raise ValueError(
+                "EMBEDDING_API_KEY or OPENAI_API_KEY is required when EMBEDDING_PROVIDER=openai"
+            )
         return self
 
     @model_validator(mode="after")
@@ -150,6 +198,20 @@ class Settings(BaseSettings):
     @property
     def operators(self) -> frozenset[str]:
         return frozenset(part.strip() for part in self.operator_ids.split(",") if part.strip())
+
+    @property
+    def embedding_dim(self) -> int:
+        """Backward-compatible alias for ``embedding_dimensions``."""
+        return self.embedding_dimensions
+
+    @property
+    def embedding_dimensions_configured(self) -> bool:
+        """True only when the operator set the dimension explicitly.
+
+        The provider sends the ``dimensions`` parameter to upstream APIs only in
+        this case, so providers that do not support it keep their defaults.
+        """
+        return "embedding_dimensions" in self.model_fields_set
 
     @property
     def jwks_uri(self) -> str:

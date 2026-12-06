@@ -131,7 +131,7 @@ class FakeEmbeddingProvider:
 
     def __init__(self, dim: int | None = None) -> None:
         settings = get_settings()
-        self.dim = dim or settings.embedding_dim
+        self.dim = dim or settings.embedding_dimensions
         self.model = f"fake-hashing-{self.dim}"
 
     async def embed(self, texts: Sequence[str]) -> list[list[float]]:

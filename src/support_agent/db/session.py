@@ -58,7 +58,7 @@ async def ping_database(budget_seconds: float = 2.0) -> bool:
 
 
 async def verify_embedding_dimension(expected: int) -> None:
-    """Fail fast if EMBEDDING_DIM does not match the migrated vector column.
+    """Fail fast if EMBEDDING_DIMENSIONS does not match the migrated vector column.
 
     Without this, the first insert fails with a cryptic pgvector type error.
     """
@@ -72,8 +72,8 @@ async def verify_embedding_dimension(expected: int) -> None:
     actual = text_type.removeprefix("vector(").removesuffix(")")
     if actual != str(expected):
         raise RuntimeError(
-            f"EMBEDDING_DIM={expected} does not match database column {text_type}; "
-            "re-run migrations or fix EMBEDDING_DIM"
+            f"EMBEDDING_DIMENSIONS={expected} does not match database column {text_type}; "
+            "re-run migrations or fix EMBEDDING_DIMENSIONS"
         )
 
 

@@ -38,6 +38,7 @@ from support_agent.core.ratelimit import RateLimitResult
 from support_agent.core.redis import get_redis
 from support_agent.core.telemetry import current_trace_id
 from support_agent.db.session import get_session
+from support_agent.providers.base import ProviderUnavailable
 from support_agent.providers.factory import get_embedding_provider, get_llm_provider
 
 logger = logging.getLogger(__name__)
@@ -48,6 +49,7 @@ router = APIRouter(tags=["chat"])
 _PROVIDER_ERRORS: tuple[type[BaseException], ...] = (
     OpenAIError,
     AnthropicError,
+    ProviderUnavailable,
     httpx.HTTPError,
     TimeoutError,
 )

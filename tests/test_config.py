@@ -41,14 +41,74 @@ def test_anthropic_embeddings_are_not_a_thing() -> None:
         Settings(_env_file=None, embedding_provider="anthropic")  # type: ignore[arg-type]
 
 
+def test_openai_compatible_overrides_are_optional() -> None:
+    settings = Settings(_env_file=None)
+    assert settings.llm_base_url is None
+    assert settings.llm_api_key is None
+    assert settings.embedding_base_url is None
+    assert settings.embedding_api_key is None
+    assert settings.embedding_dimensions == 1536
+
+
+def test_blank_base_urls_are_treated_as_unset() -> None:
+    settings = Settings(
+        _env_file=None,
+        llm_base_url="  ",
+        embedding_base_url="",
+    )
+    assert settings.llm_base_url is None
+    assert settings.embedding_base_url is None
+
+
+def test_blank_api_keys_are_treated_as_unset() -> None:
+    settings = Settings(
+        _env_file=None,
+        llm_api_key="",
+        embedding_api_key="  ",
+        openai_api_key="",
+        anthropic_api_key="",
+    )
+    assert settings.llm_api_key is None
+    assert settings.embedding_api_key is None
+    assert settings.openai_api_key is None
+    assert settings.anthropic_api_key is None
+
+
+def test_llm_api_key_satisfies_the_openai_chat_provider(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # A Gemini/OpenAI-compatible key may replace OPENAI_API_KEY entirely.
+    monkeypatch.delenv("OPENAI_API_KEY", raising=False)
+    settings = Settings(
+        _env_file=None,
+        llm_provider="openai",
+        llm_api_key="google-key",
+        embedding_provider="fake",
+    )
+    assert settings.llm_provider == "openai"
+
+
+def test_embedding_api_key_satisfies_the_openai_embedding_provider(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.delenv("OPENAI_API_KEY", raising=False)
+    settings = Settings(
+        _env_file=None,
+        llm_provider="fake",
+        embedding_provider="openai",
+        embedding_api_key="google-key",
+    )
+    assert settings.embedding_provider == "openai"
+
+
 def test_overlap_must_be_smaller_than_chunk_size() -> None:
     with pytest.raises(ValidationError, match="CHUNK_OVERLAP_CHARS"):
         Settings(_env_file=None, chunk_size_chars=400, chunk_overlap_chars=400)
 
 
-def test_embedding_dim_is_bounded() -> None:
+def test_embedding_dimensions_is_bounded() -> None:
     with pytest.raises(ValidationError):
-        Settings(_env_file=None, embedding_dim=4096)
+        Settings(_env_file=None, embedding_dimensions=4096)
 
 
 def test_prod_requires_an_operator_allowlist() -> None:
